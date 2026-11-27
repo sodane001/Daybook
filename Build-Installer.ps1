@@ -1,0 +1,440 @@
+﻿param([string] $Version = '1.0.0')
+
+$ErrorActionPreference = 'Stop'
+if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
+    throw 'Use a three-part MSI version, such as 1.0.0.'
+}
+$parts = $Version.Split('.') | ForEach-Object { [int] $_ }
+if ($parts[0] -gt 255 -or $parts[1] -gt 255 -or $parts[2] -gt 65535) {
+    throw 'MSI version limits are 255.255.65535.'
+}
+
+$upgradeCode = '{1DF51CC6-16AF-47EC-9936-8E59D25D7084}'
+$identityName = "$upgradeCode/$Version"
+$replacementCeiling = $Version
+$replacementFlags = 0
+if ($Version -eq '1.0.0') {
+    # This release reuses the display version and replaces the original 1.0.0 and 1.1.0 packages.
+    $identityName = "$identityName/refresh"
+    $replacementCeiling = '1.1.0'
+    $replacementFlags = 512 # Include the ceiling in the replacement range.
+}
+$hasher = [Security.Cryptography.SHA256]::Create()
+try {
+    $identity = [Text.Encoding]::ASCII.GetBytes($identityName)
+    $productCode = [guid]::new([byte[]] ($hasher.ComputeHash($identity)[0..15])).ToString('B').ToUpperInvariant()
+}
+finally {
+    $hasher.Dispose()
+}
+$packageCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
+$output = Join-Path $PSScriptRoot 'DaybookSetup.msi'
+$stage = Join-Path $env:TEMP ('DaybookSetup-' + [guid]::NewGuid().ToString('N'))
+$exe = Join-Path $stage 'Daybook.exe'
+$cab = Join-Path $stage 'Daybook.cab'
+$msi = Join-Path $stage 'DaybookSetup.msi'
+$icon = Join-Path $PSScriptRoot 'Daybook.ico'
+$japanese = [Text.Encoding]::GetEncoding(932, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
+
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class DaybookMsi : IDisposable
+{
+    private uint database;
+
+    public DaybookMsi(string path)
+    {
+        Check(MsiOpenDatabase(path, new IntPtr(3), out database), "Open database");
+    }
+
+    public void Import(string directory, string file)
+    {
+        Check(MsiDatabaseImport(database, directory, file), "Import " + file);
+    }
+
+    public void AddStream(string table, string name, string path)
+    {
+        uint view;
+        Check(MsiDatabaseOpenView(database, "SELECT * FROM " + table, out view), "Open " + table);
+        uint record = MsiCreateRecord(2);
+        try
+        {
+            Check(MsiViewExecute(view, 0), "Read " + table);
+            Check(MsiRecordSetString(record, 1, name), "Name " + name);
+            Check(MsiRecordSetStream(record, 2, path), "Read " + name);
+            Check(MsiViewModify(view, 1, record), "Insert " + name);
+        }
+        finally
+        {
+            MsiCloseHandle(record);
+            MsiCloseHandle(view);
+        }
+    }
+
+    public void Commit(string packageCode)
+    {
+        uint summary;
+        Check(MsiGetSummaryInformation(database, null, 9, out summary), "Open summary");
+        try
+        {
+            SetSummary(summary, 1, 2, 932, null);
+            SetSummary(summary, 2, 30, 0, "Installation Database");
+            SetSummary(summary, 3, 30, 0, "Daybook");
+            SetSummary(summary, 4, 30, 0, "Daybook");
+            SetSummary(summary, 7, 30, 0, "Intel;1041");
+            SetSummary(summary, 9, 30, 0, packageCode);
+            SetSummary(summary, 14, 3, 500, null);
+            SetSummary(summary, 15, 3, 10, null); // Compressed and per-user without elevation.
+            SetSummary(summary, 19, 3, 2, null);
+            Check(MsiSummaryInfoPersist(summary), "Save summary");
+        }
+        finally { MsiCloseHandle(summary); }
+        Check(MsiDatabaseCommit(database), "Save database");
+    }
+
+    public void Dispose()
+    {
+        if (database == 0) return;
+        MsiCloseHandle(database);
+        database = 0;
+    }
+
+    private static void SetSummary(uint summary, uint property, uint type, int value, string text)
+    {
+        Check(MsiSummaryInfoSetProperty(summary, property, type, value, IntPtr.Zero, text),
+            "Set summary property " + property);
+    }
+
+    private static void Check(uint result, string operation)
+    {
+        if (result == 0) return;
+        uint error = MsiGetLastErrorRecord();
+        try
+        {
+            var detail = new StringBuilder(768);
+            uint length = (uint)detail.Capacity;
+            if (error != 0 && MsiFormatRecord(0, error, detail, ref length) == 0)
+                throw new InvalidOperationException(operation + ": " + detail);
+            throw new Win32Exception((int)result, operation + " failed (" + result + ").");
+        }
+        finally { if (error != 0) MsiCloseHandle(error); }
+    }
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiOpenDatabase(string path, IntPtr mode, out uint handle);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiDatabaseImport(uint database, string directory, string file);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiDatabaseOpenView(uint database, string sql, out uint view);
+    [DllImport("msi.dll")]
+    private static extern uint MsiViewExecute(uint view, uint record);
+    [DllImport("msi.dll")]
+    private static extern uint MsiCreateRecord(uint fields);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiRecordSetString(uint record, uint field, string value);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiRecordSetStream(uint record, uint field, string path);
+    [DllImport("msi.dll")]
+    private static extern uint MsiViewModify(uint view, int mode, uint record);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiGetSummaryInformation(uint database, string path, uint count, out uint summary);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiSummaryInfoSetProperty(uint summary, uint property, uint type, int value, IntPtr time, string text);
+    [DllImport("msi.dll")]
+    private static extern uint MsiSummaryInfoPersist(uint summary);
+    [DllImport("msi.dll")]
+    private static extern uint MsiDatabaseCommit(uint database);
+    [DllImport("msi.dll")]
+    private static extern uint MsiGetLastErrorRecord();
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiFormatRecord(uint install, uint record, StringBuilder result, ref uint length);
+    [DllImport("msi.dll")]
+    private static extern uint MsiCloseHandle(uint handle);
+}
+'@
+
+function Add-Table([string] $Name, [string] $Contents) {
+    $archive = "$Name.idt"
+    $lines = $Contents.TrimEnd() -split '\r?\n'
+    $idt = ($lines -replace '\|', "`t") -join "`r`n"
+    [IO.File]::WriteAllText((Join-Path $stage $archive), "$idt`r`n", $japanese)
+    $database.Import($stage, $archive)
+}
+
+New-Item -ItemType Directory -Path $stage | Out-Null
+try {
+    & (Join-Path $PSScriptRoot 'Build.ps1') -OutputPath $exe -Version $Version
+    if ($LASTEXITCODE -ne 0) { throw 'Daybook compilation failed.' }
+    & (Join-Path $env:WINDIR 'System32\makecab.exe') /D CompressionType=MSZIP $exe $cab | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cabinet creation failed.' }
+    $database = [DaybookMsi]::new($msi)
+    try {
+        [IO.File]::WriteAllText((Join-Path $stage '_ForceCodepage.idt'), "`r`n`r`n932`t_ForceCodepage`r`n", [Text.Encoding]::ASCII)
+        $database.Import($stage, '_ForceCodepage.idt')
+
+        Add-Table 'Property' @"
+Property|Value
+s72|l0
+Property|Property
+ProductName|Daybook
+ProductVersion|$Version
+ProductCode|$productCode
+UpgradeCode|$upgradeCode
+Manufacturer|Daybook
+ProductLanguage|1041
+ARPNOMODIFY|1
+ARPPRODUCTICON|Daybook.ico
+DefaultUIFont|BodyText
+SecureCustomProperties|OLDERDAYBOOK;NEWERDAYBOOK
+"@
+
+        Add-Table 'Directory' @'
+Directory|Directory_Parent|DefaultDir
+s72|S72|l255
+Directory|Directory
+TARGETDIR||SourceDir
+LocalAppDataFolder|TARGETDIR|.
+UserPrograms|LocalAppDataFolder|Programs
+INSTALLDIR|UserPrograms|Daybook
+ProgramMenuFolder|TARGETDIR|.
+'@
+
+        Add-Table 'Feature' @'
+Feature|Feature_Parent|Title|Description|Display|Level|Directory_|Attributes
+s38|S38|L64|L255|I2|i2|S72|i2
+Feature|Feature
+MainFeature||Daybook|To Do・予定管理|1|1|INSTALLDIR|0
+'@
+
+        Add-Table 'Component' @'
+Component|ComponentId|Directory_|Attributes|Condition|KeyPath
+s72|S38|s72|i2|S255|S72
+Component|Component
+DaybookFiles|{B40282F6-4E45-4580-9A70-0B078DA900C9}|INSTALLDIR|4||InstallMarker
+'@
+
+        Add-Table 'FeatureComponents' @'
+Feature_|Component_
+s38|s72
+FeatureComponents|Feature_|Component_
+MainFeature|DaybookFiles
+'@
+
+        $size = (Get-Item -LiteralPath $exe).Length
+        Add-Table 'File' @"
+File|Component_|FileName|FileSize|Version|Language|Attributes|Sequence
+s72|s72|l255|i4|S72|S20|I2|i2
+File|File
+Daybook.exe|DaybookFiles|Daybook.exe|$size|${Version}.0||16384|1
+"@
+
+        Add-Table 'Media' @'
+DiskId|LastSequence|DiskPrompt|Cabinet|VolumeLabel|Source
+i2|i2|L64|S255|S32|S72
+Media|DiskId
+1|1||#Daybook.cab||
+'@
+        $database.AddStream('_Streams', 'Daybook.cab', $cab)
+
+        Add-Table 'Registry' @'
+Registry|Root|Key|Name|Value|Component_
+s72|i2|l255|L255|L0|s72
+Registry|Registry
+InstallMarker|1|Software\Daybook\Installer|Installed|#1|DaybookFiles
+'@
+
+        Add-Table 'Shortcut' @'
+Shortcut|Directory_|Name|Component_|Target|Arguments|Description|Hotkey|Icon_|IconIndex|ShowCmd|WkDir
+s72|s72|l128|s72|s72|L255|L255|I2|S72|I2|I2|S72
+Shortcut|Shortcut
+StartDaybook|ProgramMenuFolder|Daybook|DaybookFiles|[#Daybook.exe]||To Do・予定管理||Daybook.ico|0|1|INSTALLDIR
+'@
+
+        Add-Table 'RemoveFile' @'
+FileKey|Component_|FileName|DirProperty|InstallMode
+s72|s72|L255|s72|i2
+RemoveFile|FileKey
+RemoveEmptyInstallFolder|DaybookFiles||INSTALLDIR|2
+'@
+
+        Add-Table 'Icon' @'
+Name|Data
+s72|v0
+Icon|Name
+'@
+        $database.AddStream('Icon', 'Daybook.ico', $icon)
+
+        Add-Table 'Binary' @'
+Name|Data
+s72|v0
+Binary|Name
+'@
+        $database.AddStream('Binary', 'SetupLogo', $icon)
+
+        Add-Table 'Upgrade' @"
+UpgradeCode|VersionMin|VersionMax|Language|Attributes|Remove|ActionProperty
+s38|S20|S20|S255|i4|S255|s72
+Upgrade|UpgradeCode|VersionMin|VersionMax|Language|Attributes
+$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYBOOK
+$upgradeCode|$replacementCeiling|||2||NEWERDAYBOOK
+"@
+
+        Add-Table 'LaunchCondition' @'
+Condition|Description
+s255|l255
+LaunchCondition|Condition
+Installed OR NOT ALLUSERS|現在のユーザー向けにインストールしてください。
+Installed OR NOT NEWERDAYBOOK|より新しいバージョンの Daybook がインストールされています。
+'@
+
+        Add-Table 'InstallExecuteSequence' @'
+Action|Condition|Sequence
+s72|S255|I2
+InstallExecuteSequence|Action
+FindRelatedProducts||25
+LaunchConditions||100
+CostInitialize||800
+FileCost||900
+CostFinalize||1000
+InstallValidate||1400
+InstallInitialize||1500
+RemoveExistingProducts|OLDERDAYBOOK|1510
+ProcessComponents||1600
+UnpublishFeatures||1800
+RemoveRegistryValues||2600
+RemoveShortcuts||3200
+RemoveFiles||3500
+RemoveFolders||3600
+InstallFiles||4000
+CreateShortcuts||4500
+WriteRegistryValues||5000
+RegisterProduct||6100
+PublishFeatures||6300
+PublishProduct||6400
+InstallFinalize||6600
+'@
+
+        Add-Table 'InstallUISequence' @'
+Action|Condition|Sequence
+s72|S255|I2
+InstallUISequence|Action
+FindRelatedProducts||25
+LaunchConditions||100
+CostInitialize||800
+FileCost||900
+CostFinalize||1000
+Ready|NOT Installed|1200
+Progress||1250
+ExecuteAction||1300
+Complete||-1
+Failed||-3
+'@
+
+        Add-Table 'TextStyle' @'
+TextStyle|FaceName|Size|Color|StyleBits
+s72|l32|i2|I4|I2
+TextStyle|TextStyle
+BodyText|Yu Gothic UI|10||0
+ProductText|Segoe UI|22||1
+HeadingText|Yu Gothic UI|15||1
+'@
+
+        Add-Table 'Dialog' @'
+Dialog|HCentering|VCentering|Width|Height|Attributes|Title|Control_First|Control_Default|Control_Cancel
+s72|i2|i2|i2|i2|i4|L128|s50|S50|S50
+Dialog|Dialog
+Ready|50|50|392|229|3|Daybook セットアップ|InstallButton|InstallButton|CancelButton
+Progress|50|50|392|229|1|Daybook セットアップ|CancelButton|CancelButton|CancelButton
+Complete|50|50|392|229|3|Daybook セットアップ|FinishButton|FinishButton|FinishButton
+Failed|50|50|392|229|3|Daybook セットアップ|CloseButton|CloseButton|CloseButton
+ConfirmCancel|50|50|277|95|3|Daybook セットアップ|ContinueButton|ContinueButton|ContinueButton
+'@
+
+        $controls = @'
+Dialog_|Control|Type|X|Y|Width|Height|Attributes|Property|Text|Control_Next|Help
+s72|s50|s20|i2|i2|i2|i2|i4|S50|L0|S50|L50
+Control|Dialog_|Control
+Ready|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook をインストール||
+Ready|Body|Text|24|113|344|27|3||このユーザーのスタートメニューに Daybook を追加します。||
+Ready|ReplaceBody|Text|24|113|344|27|2||以前の Daybook を入れ替えます。To Do と予定は引き継がれます。||
+Ready|Location|Text|24|150|344|15|3||インストール先||
+Ready|Path|Text|24|164|344|24|131075||[INSTALLDIR]||
+Ready|InstallButton|PushButton|195|197|94|22|3||インストール|CancelButton|
+Ready|CancelButton|PushButton|298|197|70|22|3||キャンセル|InstallButton|
+Progress|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを実行しています||
+Progress|Body|Text|24|113|344|27|3||Daybook のファイルとスタートメニューを更新しています。||
+Progress|Meter|ProgressBar|24|153|344|12|3||進行状況||
+Progress|CancelButton|PushButton|298|197|70|22|3||キャンセル|CancelButton|
+Complete|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook を使う準備ができました||
+Complete|Body|Text|24|113|344|38|3||スタートメニューを開き、「Daybook」を検索して起動してください。||
+Complete|RemovalHeading|Text|24|83|344|24|2||{\HeadingText}アンインストールが完了しました||
+Complete|RemovalBody|Text|24|113|344|38|2||登録した To Do や予定はこの PC に残っています。||
+Complete|FinishButton|PushButton|298|197|70|22|3||完了|FinishButton|
+Failed|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを完了できませんでした||
+Failed|Body|Text|24|113|344|45|3||Daybook が起動中の場合は閉じてください。表示されたエラーを確認してから、セットアップを再実行できます。||
+Failed|CloseButton|PushButton|298|197|70|22|3||閉じる|CloseButton|
+ConfirmCancel|Prompt|Text|18|15|241|26|3||セットアップをキャンセルしますか？||
+ConfirmCancel|StopButton|PushButton|88|58|79|22|3||キャンセルする|ContinueButton|
+ConfirmCancel|ContinueButton|PushButton|175|58|84|22|3||続ける|StopButton|
+'@
+        $brandControls = foreach ($dialog in 'Ready', 'Progress', 'Complete', 'Failed') {
+            "$dialog|Logo|Icon|24|13|42|44|7340033||SetupLogo||"
+            "$dialog|Product|Text|76|12|292|28|3||{\ProductText}Daybook||"
+            "$dialog|Version|Text|78|42|290|16|3||バージョン [ProductVersion]||"
+            "$dialog|TopLine|Line|0|68|392|1|1||||"
+            "$dialog|BottomLine|Line|0|189|392|1|1||||"
+        }
+        Add-Table 'Control' ($controls + "`r`n" + ($brandControls -join "`r`n"))
+
+        Add-Table 'ControlEvent' @'
+Dialog_|Control_|Event|Argument|Condition|Ordering
+s72|s50|s50|s255|S255|I2
+ControlEvent|Dialog_|Control_|Event|Argument|Condition
+Ready|InstallButton|EndDialog|Return|1|1
+Ready|CancelButton|EndDialog|Exit|1|1
+Progress|CancelButton|SpawnDialog|ConfirmCancel|1|1
+ConfirmCancel|ContinueButton|EndDialog|Return|1|1
+ConfirmCancel|StopButton|EndDialog|Exit|1|1
+Complete|FinishButton|EndDialog|Return|1|1
+Failed|CloseButton|EndDialog|Return|1|1
+'@
+
+        Add-Table 'ControlCondition' @'
+Dialog_|Control_|Action|Condition
+s72|s50|s50|s255
+ControlCondition|Dialog_|Control_|Action|Condition
+Ready|Body|Hide|OLDERDAYBOOK
+Ready|ReplaceBody|Show|OLDERDAYBOOK
+Complete|Heading|Hide|REMOVE="ALL"
+Complete|Body|Hide|REMOVE="ALL"
+Complete|RemovalHeading|Show|REMOVE="ALL"
+Complete|RemovalBody|Show|REMOVE="ALL"
+'@
+
+        Add-Table 'EventMapping' @'
+Dialog_|Control_|Event|Attribute
+s72|s50|s50|s50
+EventMapping|Dialog_|Control_|Event
+Progress|Meter|SetProgress|Progress
+'@
+
+        $database.Commit($packageCode)
+    }
+    finally {
+        $database.Dispose()
+    }
+    Copy-Item -LiteralPath $msi -Destination $output -Force
+    Get-Item -LiteralPath $output
+}
+finally {
+    $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+    $resolved = (Resolve-Path -LiteralPath $stage).ProviderPath
+    if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Split-Path -Leaf $resolved).StartsWith('DaybookSetup-', [StringComparison]::Ordinal)) {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
