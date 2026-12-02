@@ -163,6 +163,58 @@ internal static class SyncTest
         Check(SyncMerge.Detect(known, new List<Entry> { a })[a.Id].Stamp > 5, "end time edit is detected");
         Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
     }
+    static List<string> Texts(Daybook d)
+    {
+        typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        var list = new List<string>(); Action<DependencyObject> walk = null;
+        walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) list.Add(l.Text); var c = x as System.Windows.Controls.ContentControl; if (c != null && c.Content is string) list.Add((string)c.Content); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk((DependencyObject)d.Content); return list;
+    }
+    static void Click(Daybook d, string name)
+    {
+        System.Windows.Controls.Button found = null; Action<DependencyObject> walk = null;
+        walk = x => { var b = x as System.Windows.Controls.Button; if (b != null && System.Windows.Automation.AutomationProperties.GetName(b) == name) found = b; foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk((DependencyObject)d.Content);
+        if (found == null) throw new Exception("no button " + name);
+        found.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
+    static void Settings(Daybook d)
+    {
+        var keep = E(d); var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        Set(d, "page", 5); var t = Texts(d);
+        Check(t.Contains("設定") && t.Contains("表示するとき") && t.Contains("全画面表示のとき") && t.Contains("閉じるボタン（×）"), "settings page");
+        Click(d, "表示するとき 常に表示"); Click(d, "全画面表示のとき 隠さない"); Click(d, "閉じるボタン（×） 終了する");
+        var saved = AppSettings.Load(folder);
+        Check(saved.TaskbarMode == 1 && saved.KeepOnFullscreen && saved.QuitOnClose, "settings saved");
+        t = Texts(d); Check(t.Count > 0 && Get(d, "settings") == null ? false : ((AppSettings)Get(d, "settings")).TaskbarMode == 1, "settings applied");
+        Click(d, "表示するとき 最小化したとき"); Click(d, "全画面表示のとき 隠す"); Click(d, "閉じるボタン（×） 通知領域に残す");
+        saved = AppSettings.Load(folder); Check(saved.TaskbarMode == 0 && !saved.KeepOnFullscreen && !saved.QuitOnClose, "settings back to default");
+        File.WriteAllText(AppSettings.PathIn(folder), "{broken"); Check(AppSettings.Load(folder).TaskbarMode == 0, "broken settings file: defaults");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":9}"); Check(AppSettings.Load(folder).TaskbarMode == 0, "unknown setting value: defaults");
+        File.Delete(AppSettings.PathIn(folder));
+        // Today page: short look at the schedule.
+        Func<string, int, int, Entry> at = (n, s, e) => new Entry { Id = Guid.NewGuid(), Title = n, Date = DateTime.Today, IsEvent = true, Time = DateTime.Today.AddMinutes(s).ToString("HH:mm"), EndTime = DateTime.Today.AddMinutes(e).ToString("HH:mm") };
+        int now = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+        var cur = at("curEv", Math.Max(0, now - 10), Math.Min(1439, now + 50)); var nxt = at("nextEv", Math.Min(1430, now + 60), Math.Min(1439, now + 90));
+        var hidden = at("calOnly", Math.Max(0, now - 5), Math.Min(1439, now + 5)); hidden.NotInSchedule = true;
+        Set(d, "entries", new List<Entry> { cur, nxt, hidden }); Set(d, "page", 0); t = Texts(d);
+        Check(t.Contains("今日のスケジュール") && t.Contains("いま") && t.Any(x => x.Contains("curEv")) && t.Any(x => x.Contains("nextEv")), "today: now and next " + now);
+        Check(!t.Any(x => x.Contains("calOnly") && x.Contains("　")) && t.Contains("calOnly"), "today: calendar-only event not in the schedule look, still in the list");
+        Set(d, "entries", new List<Entry>()); t = Texts(d); Check(t.Contains("時間の決まった予定はありません。"), "today: no schedule");
+        // Calendar only events stay out of the schedule.
+        Set(d, "entries", new List<Entry> { cur, hidden }); Set(d, "scheduleDay", DateTime.Today); Set(d, "page", 4); t = Texts(d);
+        Check(t.Contains("curEv") && !t.Contains("calOnly") && t.Any(x => x.Contains("カレンダーだけに表示する予定が 1 件")), "schedule leaves out calendar-only events");
+        Set(d, "page", 2); Set(d, "selectedDay", DateTime.Today); Set(d, "month", new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1)); t = Texts(d);
+        Check(t.Contains("calOnly") && t.Any(x => x.Contains("カレンダーだけ")) && t.Any(x => x.Contains(cur.Time + "–" + cur.EndTime)), "calendar shows both, with end times");
+        Check(t.Contains("スケジュールで見る"), "calendar links to the schedule");
+        // Older versions do not know the flag.
+        var old = new Entry { Id = hidden.Id, Title = hidden.Title, Date = hidden.Date, IsEvent = true, Time = hidden.Time, EndTime = hidden.EndTime };
+        var mine = new Dictionary<Guid, SyncRecord> { { hidden.Id, new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = hidden } } };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = old } });
+        Check(mine[hidden.Id].Entry.NotInSchedule, "older version does not erase calendar only");
+        Check(SyncMerge.Detect(new[] { new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = old } }, new List<Entry> { hidden })[hidden.Id].Stamp > 7, "calendar only change is detected");
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+    }
     static void Links(Daybook d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
@@ -245,6 +297,7 @@ internal static class SyncTest
         File.WriteAllText(args[0] + "\\login-done.html", GoogleDrive.LoginPage(true)); File.WriteAllText(args[0] + "\\login-stop.html", GoogleDrive.LoginPage(false));
         Today(a);
         Schedule(a);
+        Settings(a);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");

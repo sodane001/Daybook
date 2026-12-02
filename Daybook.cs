@@ -34,6 +34,7 @@ internal sealed class Entry
     }
     [DataMember] public string Time;
     [DataMember(EmitDefaultValue = false)] public string EndTime; // Added in 2.1.0; older versions ignore it.
+    [DataMember(EmitDefaultValue = false)] public bool NotInSchedule; // Added in 2.2.0: shown in the calendar only.
     [DataMember] public bool IsEvent;
     [DataMember] public bool Done;
     [DataMember(EmitDefaultValue = false)] public Priority Priority;
@@ -208,6 +209,7 @@ internal sealed partial class Daybook : Window
         try { miniOnLeft = File.Exists(store.MiniSidePath) && File.ReadAllText(store.MiniSidePath) == "Left"; }
         catch (IOException) { miniOnLeft = false; }
         catch (UnauthorizedAccessException) { miniOnLeft = false; }
+        settings = AppSettings.Load(store.FolderPath);
         try { entries = store.Load(); }
         catch (Exception error)
         {
@@ -314,15 +316,17 @@ internal sealed partial class Daybook : Window
                     refresh();
                     if (WindowState == WindowState.Minimized) Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        if (IsLoaded && WindowState == WindowState.Minimized && mini == null) ShowMini();
+                        if (IsLoaded && WindowState == WindowState.Minimized && mini == null
+                            && settings.TaskbarMode == AppSettings.TaskbarWhenMinimized) ShowMini();
                     }));
-                    else if (mini != null) mini.Close();
+                    else if (mini != null && settings.TaskbarMode != AppSettings.TaskbarAlways) mini.Close();
                 };
                 Activated += (sender, args) => refresh();
                 Closed += (sender, args) => { timer.Stop(); stripTimer.Stop(); if (mini != null) mini.Close(); };
                 refresh();
                 timer.Start();
                 stripTimer.Start();
+                if (settings.TaskbarMode == AppSettings.TaskbarAlways) Dispatcher.BeginInvoke(new Action(ApplyTaskbarMode));
                 tray.Visible = true;
                 // An update writes the startup entry again, so keep the choice to turn it off.
                 if (File.Exists(AutoStartOffPath))
@@ -392,7 +396,7 @@ internal sealed partial class Daybook : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs args)
     {
-        if (hiddenInTray != null && !quitting && !closeAllowed)
+        if (hiddenInTray != null && !quitting && !closeAllowed && !settings.QuitOnClose)
         {
             args.Cancel = true;
             Hide();
@@ -460,7 +464,8 @@ internal sealed partial class Daybook : Window
     {
         var dialog = OwnedWindows.Cast<Window>().FirstOrDefault(w => w.IsVisible);
         if (dialog != null) { dialog.Activate(); return; }
-        if (IsVisible && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+        if (settings.TaskbarMode != AppSettings.TaskbarAlways && IsVisible && WindowState != WindowState.Minimized)
+            WindowState = WindowState.Minimized;
         if (mini != null) { mini.Activate(); return; }
         miniIndex = 0;
         mini = new Window
@@ -482,7 +487,7 @@ internal sealed partial class Daybook : Window
         var visibilityTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         visibilityTimer.Tick += (sender, args) =>
         {
-            if (mini != null && !miniPopup.IsOpen) PositionMini();
+            if (mini != null && KeepMiniVisible() && !miniPopup.IsOpen) PositionMini();
         };
         mini.Closed += (sender, args) => visibilityTimer.Stop();
         visibilityTimer.Start();
@@ -558,11 +563,11 @@ internal sealed partial class Daybook : Window
         }
         catch (Exception error)
         {
-            MessageBox.Show(mini, "表示位置を保存できませんでした。\n" + error.Message, "Daybook");
+            MessageBox.Show(mini ?? (Window)this, "表示位置を保存できませんでした。\n" + error.Message, "Daybook");
             return;
         }
         miniOnLeft = left;
-        PositionMini();
+        if (mini != null) PositionMini();
     }
 
     private void DrawMini()
@@ -728,6 +733,7 @@ internal sealed partial class Daybook : Window
         AddNav("To Do", "\uE73A", 1);
         AddNav("カレンダー", "\uE787", 2);
         AddNav("Google 連携", "\uE895", 3);
+        AddNav("設定", "\uE713", SettingsPage);
 
         content = new StackPanel { Margin = new Thickness(26, 24, 26, 26) };
         scroll = new ScrollViewer
@@ -750,6 +756,7 @@ internal sealed partial class Daybook : Window
         if (page == 2) DrawCalendar();
         if (page == 3) DrawGoogle();
         if (page == SchedulePage) DrawSchedule();
+        if (page == SettingsPage) DrawSettings();
         if (offset > 0) scroll.ScrollToVerticalOffset(offset);
     }
 
@@ -792,6 +799,7 @@ internal sealed partial class Daybook : Window
         AddMetric(summary, "今日の予定", entries.Count(e => e.IsEvent && IsDay(e, today)), "\uE787", () => ShowDay(today));
         AddMetric(summary, "期限切れ", entries.Count(e => !e.IsEvent && !e.Done && e.Date < today), "\uE7BA", () => OpenTasks(3));
         content.Children.Add(summary);
+        AddTodaySchedule(today);
 
         var due = entries.Where(e => !e.IsEvent && !e.Done && e.Date <= today)
             .OrderBy(e => e.Date).ThenByDescending(e => e.Priority).ThenBy(e => e.Title);
@@ -986,13 +994,17 @@ internal sealed partial class Daybook : Window
             today ? FontWeights.Bold : FontWeights.Normal));
         if (items != null)
         {
-            var preview = Label(items[0].Title, 11, theme.Accent);
+            var first = items.OrderBy(e => !e.IsEvent).ThenBy(e => string.IsNullOrEmpty(e.Time) ? "" : e.Time).First();
+            var preview = Label((first.IsEvent && !string.IsNullOrEmpty(first.Time) ? first.Time + " " : "") + first.Title, 11, theme.Accent);
             preview.TextTrimming = TextTrimming.CharacterEllipsis;
             preview.Margin = new Thickness(0, 3, 0, 0);
             column.Children.Add(preview);
             if (items.Count > 1) column.Children.Add(Label("＋" + (items.Count - 1), 10, theme.Muted));
         }
         var button = Button(column, () => ShowDay(date), selected: date == selectedDay);
+        if (items != null)
+            button.ToolTip = string.Join("\n", items.OrderBy(e => !e.IsEvent).ThenBy(e => e.Time ?? "")
+                .Select(e => (e.IsEvent ? TimeRange(e) : "To Do") + "　" + e.Title));
         if (date != selectedDay)
         {
             button.BorderBrush = today ? theme.Accent : theme.Line;
@@ -1088,6 +1100,7 @@ internal sealed partial class Daybook : Window
         words.Children.Add(title);
         string detail = entry.Date.HasValue ? entry.Date.Value.ToString("M月d日（ddd）", Ja) : "期限なし";
         if (entry.IsEvent) detail += "  " + TimeRange(entry);
+        if (entry.IsEvent && entry.NotInSchedule) detail += "  ・カレンダーだけ";
         bool overdue = !entry.IsEvent && !entry.Done && entry.Date < DateTime.Today;
         if (overdue) detail += "  ・期限切れ";
         words.Children.Add(Label(detail, 12, overdue ? theme.Warning : theme.Muted));
@@ -1120,7 +1133,7 @@ internal sealed partial class Daybook : Window
     private void Toggle(Entry entry)
     {
         var updated = new Entry { Id = entry.Id, Title = entry.Title, Notes = entry.Notes, Date = entry.Date,
-            Time = entry.Time, EndTime = entry.EndTime, IsEvent = entry.IsEvent, Done = !entry.Done, Priority = entry.Priority };
+            Time = entry.Time, EndTime = entry.EndTime, NotInSchedule = entry.NotInSchedule, IsEvent = entry.IsEvent, Done = !entry.Done, Priority = entry.Priority };
         Save(entries.Select(item => item.Id == entry.Id ? updated : item).ToList(), this);
     }
 
@@ -1177,6 +1190,7 @@ internal sealed partial class Daybook : Window
         string chosenTime = existing == null ? start ?? "" : existing.Time ?? "";
         string chosenEnd = existing == null ? end ?? "" : existing.EndTime ?? "";
         Priority chosenPriority = existing == null ? Priority.Normal : existing.Priority;
+        bool calendarOnly = existing != null && existing.NotInSchedule;
         DatePickerField(body, chosenDate, !isEvent, value => chosenDate = value);
         if (isEvent)
         {
@@ -1193,6 +1207,8 @@ internal sealed partial class Daybook : Window
                 return DateTime.Today.AddMinutes(TryMinutes(chosenTime, out minutes) ? Math.Min(minutes + 60, 23 * 60 + 59) : 10 * 60);
             });
             endPanel.Visibility = chosenTime.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ChoiceField(body, "スケジュール", new[] { "スケジュールにも入れる", "カレンダーだけ" }, calendarOnly ? 1 : 0,
+                value => calendarOnly = value == 1);
         }
         else PriorityField(body, chosenPriority, value => chosenPriority = value);
         var notes = Field(body, "メモ（省略可）", existing == null ? "" : existing.Notes, 2000);
@@ -1240,7 +1256,7 @@ internal sealed partial class Daybook : Window
             accept(new Entry
             {
                 Id = existing == null ? Guid.NewGuid() : existing.Id, Title = title.Text.Trim(),
-                Date = chosenDate, Time = isEvent ? chosenTime : "", EndTime = endValue.Length > 0 ? endValue : null, Notes = notes.Text.Trim(),
+                Date = chosenDate, Time = isEvent ? chosenTime : "", EndTime = endValue.Length > 0 ? endValue : null, NotInSchedule = isEvent && calendarOnly, Notes = notes.Text.Trim(),
                 IsEvent = isEvent, Done = existing != null && existing.Done,
                 Priority = isEvent ? Priority.Normal : chosenPriority
             });
@@ -1255,6 +1271,35 @@ internal sealed partial class Daybook : Window
         footer.Children.Add(cancel);
         dialog.Loaded += (sender, args) => { title.Focus(); title.SelectAll(); };
         return body;
+    }
+
+    private void ChoiceField(Panel panel, string caption, string[] options, int selected, Action<int> change)
+    {
+        AddFieldLabel(panel, caption);
+        var row = new UniformGrid { Columns = options.Length, Margin = new Thickness(0, 0, -6, 9) };
+        var buttons = new List<Button>();
+        Action<int> choose = value =>
+        {
+            for (int index = 0; index < buttons.Count; index++)
+            {
+                bool active = index == value;
+                buttons[index].Background = active ? theme.Tint : theme.Card;
+                buttons[index].BorderBrush = active ? theme.Accent : theme.Line;
+                System.Windows.Automation.AutomationProperties.SetName(buttons[index],
+                    caption + " " + options[index] + (active ? "（選択中）" : ""));
+            }
+            change(value);
+        };
+        for (int index = 0; index < options.Length; index++)
+        {
+            int value = index;
+            var button = Button(options[index], () => choose(value), card: true);
+            button.Margin = new Thickness(0, 0, 6, 0);
+            buttons.Add(button);
+            row.Children.Add(button);
+        }
+        panel.Children.Add(row);
+        choose(selected);
     }
 
     private void PriorityField(Panel panel, Priority selected, Action<Priority> change)

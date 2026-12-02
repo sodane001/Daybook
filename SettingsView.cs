@@ -1,0 +1,226 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+
+/// <summary>Settings of this computer. They are not synced, and every default is false or 0.</summary>
+[DataContract]
+internal sealed class AppSettings
+{
+    public const int TaskbarWhenMinimized = 0, TaskbarAlways = 1, TaskbarNever = 2;
+    [DataMember] public int TaskbarMode;
+    [DataMember] public bool KeepOnFullscreen;
+    [DataMember] public bool QuitOnClose;
+
+    public static string PathIn(string folder) { return Path.Combine(folder, "settings.json"); }
+
+    public static AppSettings Load(string folder)
+    {
+        try
+        {
+            using (var stream = File.OpenRead(PathIn(folder)))
+            {
+                var loaded = (AppSettings)new DataContractJsonSerializer(typeof(AppSettings)).ReadObject(stream);
+                if (loaded != null && loaded.TaskbarMode >= 0 && loaded.TaskbarMode <= 2) return loaded;
+            }
+        }
+        catch (Exception) { }
+        return new AppSettings();
+    }
+
+    public void Save(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string path = PathIn(folder), temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                new DataContractJsonSerializer(typeof(AppSettings)).WriteObject(stream, this);
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    public AppSettings Copy()
+    {
+        return new AppSettings { TaskbarMode = TaskbarMode, KeepOnFullscreen = KeepOnFullscreen, QuitOnClose = QuitOnClose };
+    }
+}
+
+internal sealed partial class Daybook
+{
+    private const int SettingsPage = 5;
+    private AppSettings settings;
+
+    private void ChangeSettings(Action<AppSettings> change)
+    {
+        var updated = settings.Copy();
+        change(updated);
+        try { updated.Save(store.FolderPath); }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Daybook", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        settings = updated;
+        ApplyTaskbarMode();
+        Draw();
+    }
+
+    /// <summary>Shows or closes the taskbar strip to match the setting.</summary>
+    private void ApplyTaskbarMode()
+    {
+        if (hiddenInTray == null) return; // No notification area, no strip.
+        if (settings.TaskbarMode == AppSettings.TaskbarAlways)
+        {
+            if (mini == null) ShowMini();
+        }
+        else if (mini != null && (settings.TaskbarMode == AppSettings.TaskbarNever || !IsVisible
+            || WindowState != WindowState.Minimized))
+            mini.Close();
+    }
+
+    private void DrawSettings()
+    {
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 23) };
+        heading.Children.Add(Label("設定", 32, theme.Ink, FontWeights.SemiBold));
+        var sub = Label("この PC での Daybook の動作を設定します。設定は Google 連携では同期されません。", 14, theme.Muted);
+        sub.TextWrapping = TextWrapping.Wrap;
+        sub.Margin = new Thickness(0, 5, 0, 0);
+        heading.Children.Add(sub);
+        content.Children.Add(heading);
+
+        var strip = SettingsGroup("タスクバーの表示");
+        SettingRow(strip, "表示するとき", "今日の予定と To Do を、タスクバーの上に小さく表示します。",
+            new[] { "最小化したとき", "常に表示", "表示しない" }, settings.TaskbarMode,
+            value => ChangeSettings(s => s.TaskbarMode = value));
+        SettingRow(strip, "全画面表示のとき", "動画、ゲーム、スライドショーなどを全画面で表示している間は、タスクバーの表示を隠します。",
+            new[] { "隠す", "隠さない" }, settings.KeepOnFullscreen ? 1 : 0,
+            value => ChangeSettings(s => s.KeepOnFullscreen = value == 1));
+        SettingRow(strip, "表示する位置", "タスクバーの左側か右側を選べます。",
+            new[] { "左側", "右側" }, miniOnLeft ? 0 : 1,
+            value => { ChooseMiniSide(value == 0); Draw(); });
+
+        var app = SettingsGroup("起動と終了");
+        SettingRow(app, "閉じるボタン（×）", "通知領域に残すと、画面を閉じている間も Google 連携の同期とタスクバーの表示が続きます。",
+            new[] { "通知領域に残す", "終了する" }, settings.QuitOnClose ? 1 : 0,
+            value => ChangeSettings(s => s.QuitOnClose = value == 1));
+        bool autoStart;
+        try { autoStart = AutoStart; }
+        catch (Exception) { autoStart = false; }
+        SettingRow(app, "Windows の起動時", "自動で起動すると、画面は開かずに通知領域だけで動きます。",
+            new[] { "自動で起動する", "起動しない" }, autoStart ? 0 : 1, value =>
+            {
+                try { SetAutoStart(value == 0); }
+                catch (Exception error) { MessageBox.Show(this, "自動起動の設定を変更できませんでした。\n" + error.Message, "Daybook"); }
+                Draw();
+            });
+
+        var data = SettingsGroup("データ");
+        var place = Label("予定と To Do の保存先：" + store.FolderPath, 13, theme.Muted);
+        place.TextWrapping = TextWrapping.Wrap;
+        place.Margin = new Thickness(16, 12, 16, 14);
+        data.Children.Add(place);
+    }
+
+    private StackPanel SettingsGroup(string title)
+    {
+        var caption = Label(title, 18, theme.Ink, FontWeights.SemiBold);
+        caption.Margin = new Thickness(0, 0, 0, 8);
+        content.Children.Add(caption);
+        var rows = new StackPanel();
+        content.Children.Add(Card(rows, new Thickness(0, 0, 0, 22)));
+        return rows;
+    }
+
+    private void SettingRow(Panel group, string title, string description, string[] options, int selected, Action<int> choose)
+    {
+        if (group.Children.Count > 0)
+            group.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(16, 0, 16, 0) });
+        var row = new StackPanel { Margin = new Thickness(16, 12, 16, 14) };
+        var name = Label(title, 14, theme.Ink, FontWeights.SemiBold);
+        row.Children.Add(name);
+        var text = Label(description, 12, theme.Muted);
+        text.TextWrapping = TextWrapping.Wrap;
+        text.Margin = new Thickness(0, 2, 0, 9);
+        row.Children.Add(text);
+        var buttons = new WrapPanel();
+        for (int index = 0; index < options.Length; index++)
+        {
+            int value = index;
+            var button = Button(options[index], () => { if (value != selected) choose(value); }, selected: index == selected, card: true);
+            button.Margin = new Thickness(0, 0, 6, 4);
+            button.MinWidth = 76;
+            System.Windows.Automation.AutomationProperties.SetName(button,
+                title + " " + options[index] + (index == selected ? "（選択中）" : ""));
+            buttons.Children.Add(button);
+        }
+        row.Children.Add(buttons);
+        group.Children.Add(row);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public BarRect Monitor, Work;
+        public int Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    /// <summary>True when the window in front covers the whole screen that holds the taskbar.</summary>
+    private static bool FullscreenInFront(IntPtr own)
+    {
+        var front = GetForegroundWindow();
+        return front != own && IsFullscreen(front);
+    }
+
+    /// <summary>True when the window covers the whole screen that holds the taskbar.</summary>
+    internal static bool IsFullscreen(IntPtr front)
+    {
+        if (front == IntPtr.Zero) return false;
+        var name = new StringBuilder(64);
+        GetClassName(front, name, name.Capacity);
+        string kind = name.ToString();
+        if (kind == "Progman" || kind == "WorkerW" || kind == "Shell_TrayWnd" || kind == "Shell_SecondaryTrayWnd") return false;
+        var bar = FindWindow("Shell_TrayWnd", null);
+        var screen = MonitorFromWindow(front, 2);
+        if (bar == IntPtr.Zero || screen != MonitorFromWindow(bar, 2)) return false;
+        BarRect window;
+        var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (!GetWindowRect(front, out window) || !GetMonitorInfo(screen, ref info)) return false;
+        return window.Left <= info.Monitor.Left && window.Top <= info.Monitor.Top
+            && window.Right >= info.Monitor.Right && window.Bottom >= info.Monitor.Bottom;
+    }
+
+    /// <summary>Hides the strip while something runs full screen, and brings it back afterwards.</summary>
+    private bool KeepMiniVisible()
+    {
+        bool hide = !settings.KeepOnFullscreen && FullscreenInFront(new WindowInteropHelper(mini).Handle);
+        if (hide)
+        {
+            if (mini.IsVisible)
+            {
+                if (miniPopup != null) miniPopup.IsOpen = false;
+                mini.Hide();
+            }
+            return false;
+        }
+        if (!mini.IsVisible) mini.Show();
+        return true;
+    }
+}

@@ -134,7 +134,7 @@ internal sealed partial class Daybook
         DockPanel.SetDock(controls, Dock.Right);
         toolbar.Children.Add(controls);
 
-        var events = entries.Where(e => e.IsEvent && IsDay(e, day)).ToList();
+        var events = entries.Where(e => InSchedule(e, day)).ToList();
         var timed = events.Where(e => !string.IsNullOrEmpty(e.Time)).ToList();
         var heading = new StackPanel();
         var date = new StackPanel { Orientation = Orientation.Horizontal };
@@ -160,6 +160,13 @@ internal sealed partial class Daybook
         var allDay = events.Where(e => string.IsNullOrEmpty(e.Time))
             .Concat(entries.Where(e => !e.IsEvent && IsDay(e, day)).OrderBy(e => e.Done).ThenByDescending(e => e.Priority))
             .ToList();
+        int calendarOnly = entries.Count(e => e.IsEvent && e.NotInSchedule && IsDay(e, day));
+        if (calendarOnly > 0)
+        {
+            var note = Label("カレンダーだけに表示する予定が " + calendarOnly + " 件あります。", 12, theme.Muted);
+            note.Margin = new Thickness(2, -6, 0, 12);
+            content.Children.Add(note);
+        }
         if (allDay.Count > 0)
             AddSection(content, "終日の予定・この日の To Do", allDay, null, Button("＋  To Do", () => Edit(null, false, day)));
 
@@ -351,5 +358,110 @@ internal sealed partial class Daybook
             + (string.IsNullOrWhiteSpace(entry.Notes) ? "" : "\n" + entry.Notes);
         System.Windows.Automation.AutomationProperties.SetName(button, range + " " + entry.Title + "、編集");
         return button;
+    }
+    private bool InSchedule(Entry entry, DateTime day)
+    {
+        return entry.IsEvent && !entry.NotInSchedule && IsDay(entry, day);
+    }
+
+    /// <summary>A short look at today's schedule for the today page.</summary>
+    private void AddTodaySchedule(DateTime today)
+    {
+        var blocks = PlaceBlocks(entries.Where(e => InSchedule(e, today)));
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var open = Button("スケジュールを開く", () => ShowSchedule(today));
+        DockPanel.SetDock(open, Dock.Right);
+        header.Children.Add(open);
+        header.Children.Add(Label("今日のスケジュール", 18, theme.Ink, FontWeights.SemiBold));
+        content.Children.Add(header);
+        var body = new StackPanel { Margin = new Thickness(15, 13, 15, 13) };
+        content.Children.Add(Card(body, new Thickness(0, 0, 0, 20)));
+        if (blocks.Count == 0)
+        {
+            body.Children.Add(Label("時間の決まった予定はありません。", 13, theme.Muted));
+            var hint = Label("スケジュールで、時間ごとに予定を入れられます。", 12, theme.Muted);
+            hint.Margin = new Thickness(0, 3, 0, 0);
+            body.Children.Add(hint);
+            return;
+        }
+        var now = DateTime.Now;
+        int minute = now.Hour * 60 + now.Minute;
+        var current = blocks.Where(b => b.Start <= minute && minute < b.End).OrderBy(b => b.End).FirstOrDefault();
+        var next = blocks.Where(b => b.Start > minute).OrderBy(b => b.Start).FirstOrDefault();
+        if (current != null) body.Children.Add(StatusLine("いま", TimeRange(current.Entry) + "　" + current.Entry.Title,
+            current.Open ? null : "あと " + Duration(current.End - minute)));
+        if (next != null) body.Children.Add(StatusLine("次", TimeRange(next.Entry) + "　" + next.Entry.Title,
+            Duration(next.Start - minute) + "後"));
+        if (current == null && next == null) body.Children.Add(Label("今日の時間の決まった予定は、すべて終わりました。", 13, theme.Muted));
+
+        int first = Math.Min(8, blocks.Min(b => b.Start) / 60), last = Math.Max(20, (blocks.Max(b => b.End) + 59) / 60);
+        double span = (last - first) * 60;
+        var bar = new Canvas { Height = 18, Background = theme.Hover, Margin = new Thickness(0, 12, 0, 4), ClipToBounds = true };
+        var marks = new List<KeyValuePair<FrameworkElement, Block>>();
+        foreach (var block in blocks)
+        {
+            var piece = new Border
+            {
+                Height = 18, CornerRadius = new CornerRadius(3), Background = block.End <= minute ? theme.Muted : theme.Accent,
+                Opacity = block.End <= minute ? 0.45 : 1, ToolTip = TimeRange(block.Entry) + " " + block.Entry.Title
+            };
+            bar.Children.Add(piece);
+            marks.Add(new KeyValuePair<FrameworkElement, Block>(piece, block));
+        }
+        Border line = null;
+        if (minute >= first * 60 && minute <= last * 60)
+        {
+            line = new Border { Width = 2, Height = 18, Background = theme.Warning };
+            bar.Children.Add(line);
+        }
+        bar.SizeChanged += (sender, args) =>
+        {
+            double width = bar.ActualWidth;
+            foreach (var mark in marks)
+            {
+                double left = (mark.Value.Start - first * 60) / span * width;
+                Canvas.SetLeft(mark.Key, left + 1);
+                mark.Key.Width = Math.Max(3, (mark.Value.End - mark.Value.Start) / span * width - 2);
+            }
+            if (line != null) Canvas.SetLeft(line, (minute - first * 60) / span * width - 1);
+        };
+        var bordered = new Border { CornerRadius = new CornerRadius(4), ClipToBounds = true, Child = bar };
+        body.Children.Add(bordered);
+        var scale = new Grid();
+        foreach (int hour in new[] { first, (first + last) / 2, last })
+        {
+            var label = Label(Clock(hour * 60), 11, theme.Muted);
+            label.HorizontalAlignment = hour == first ? HorizontalAlignment.Left : hour == last ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+            scale.Children.Add(label);
+        }
+        body.Children.Add(scale);
+        int done = blocks.Count(b => b.End <= minute);
+        var count = Label("時間の決まった予定 " + blocks.Count + " 件のうち " + done + " 件が終了", 12, theme.Muted);
+        count.Margin = new Thickness(0, 6, 0, 0);
+        body.Children.Add(count);
+    }
+
+    private UIElement StatusLine(string caption, string text, string note)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+        var badge = new Border
+        {
+            Background = theme.Tint, BorderBrush = theme.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 0, 10, 0), MinWidth = 40,
+            VerticalAlignment = VerticalAlignment.Center, Child = Label(caption, 12, theme.Accent, FontWeights.SemiBold)
+        };
+        ((TextBlock)badge.Child).HorizontalAlignment = HorizontalAlignment.Center;
+        row.Children.Add(badge);
+        if (note != null)
+        {
+            var after = Label(note, 12, theme.Muted);
+            after.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(after, Dock.Right);
+            row.Children.Add(after);
+        }
+        var words = Label(text, 14, theme.Ink, FontWeights.SemiBold);
+        words.TextTrimming = TextTrimming.CharacterEllipsis;
+        row.Children.Add(words);
+        return row;
     }
 }
