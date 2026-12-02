@@ -1,6 +1,6 @@
 param(
     [string] $OutputPath = (Join-Path $PSScriptRoot 'Daybook.exe'),
-    [version] $Version = '1.0.0'
+    [version] $Version = '1.0.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,12 +13,16 @@ $references = @(
     (Join-Path $framework 'System.Runtime.Serialization.dll')
     (Join-Path $framework 'System.Drawing.dll')
     (Join-Path $framework 'System.Windows.Forms.dll')
+    (Join-Path $framework 'System.Security.dll')
 )
 $arguments = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', ('/out:' + $OutputPath))
 $icon = Join-Path $PSScriptRoot 'Daybook.ico'
 $arguments += ('/win32icon:' + $icon), ('/resource:' + $icon + ',Daybook.ico')
 $arguments += $references | ForEach-Object { '/reference:' + $_ }
-$arguments += (Join-Path $PSScriptRoot 'Daybook.cs')
+$arguments += 'Daybook.cs', 'GoogleSync.cs', 'GoogleView.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+# The OAuth client of the Google sync. Without it the app builds, but the sync cannot be connected.
+$googleClient = Join-Path $PSScriptRoot 'google-client.json'
+if (Test-Path -LiteralPath $googleClient) { $arguments += ('/resource:' + $googleClient + ',google-client.json') }
 
 $versionSource = Join-Path $env:TEMP ('Daybook-Version-' + [guid]::NewGuid().ToString('N') + '.cs')
 $fileVersion = [version]::new($Version.Major, $Version.Minor, [Math]::Max(0, $Version.Build), [Math]::Max(0, $Version.Revision))

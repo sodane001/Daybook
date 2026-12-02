@@ -1,0 +1,195 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+internal static class SyncTest
+{
+    static readonly Dictionary<string, KeyValuePair<string, byte[]>> files = new Dictionary<string, KeyValuePair<string, byte[]>>();
+    static string account = "acct1", challenge, mode = "", lastScope;
+    static int uploads, next, failed, passed, refreshes;
+    static readonly object gate = new object();
+    const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public;
+
+    static void Serve(HttpListenerContext c)
+    {
+        string path = c.Request.Url.AbsolutePath, q = c.Request.Url.Query, method = c.Request.HttpMethod;
+        byte[] body; using (var m = new MemoryStream()) { c.Request.InputStream.CopyTo(m); body = m.ToArray(); }
+        string text = Encoding.UTF8.GetString(body); byte[] reply = new byte[0]; int status = 200;
+        lock (gate)
+        {
+            if (mode == "down" ) status = 500;
+            else if (path == "/token")
+            {
+                if (text.Contains("grant_type=authorization_code"))
+                {
+                    string v = Regex.Match(text, "code_verifier=([^&]+)").Groups[1].Value;
+                    string h; using (var s = SHA256.Create()) h = Convert.ToBase64String(s.ComputeHash(Encoding.ASCII.GetBytes(v))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                    if (h != challenge) { status = 400; reply = Encoding.UTF8.GetBytes("{\"error\":\"pkce\"}"); }
+                    else reply = Encoding.UTF8.GetBytes("{\"access_token\":\"A\",\"refresh_token\":\"R\",\"expires_in\":3600,\"scope\":\"" + (mode == "noscope" ? "other" : GoogleDrive.Scope) + "\"}");
+                }
+                else if (mode == "expired") { status = 400; reply = Encoding.UTF8.GetBytes("{\"error\":\"invalid_grant\"}"); }
+                else { refreshes++; reply = Encoding.UTF8.GetBytes("{\"access_token\":\"A\",\"expires_in\":3600}"); }
+            }
+            else if (c.Request.Headers["Authorization"] != "Bearer A" || mode == "expired") status = 401;
+            else if (mode == "401once") { mode = ""; status = 401; }
+            else if (path.EndsWith("/about")) reply = Encoding.UTF8.GetBytes("{\"user\":{\"permissionId\":\"" + account + "\",\"emailAddress\":\"user@example.com\"}}");
+            else if (path.StartsWith("/upload/"))
+            {
+                if (mode == "noupload") status = 403;
+                else
+                {
+                    uploads++;
+                    if (method == "POST")
+                    {
+                        var m = Regex.Match(text, "\"name\":\"([^\"]+)\",\"parents\":\\[\"appDataFolder\"\\].*?application/json\r\n\r\n(.*)\r\n--daybook", RegexOptions.Singleline);
+                        files[account + "/f" + (++next)] = new KeyValuePair<string, byte[]>(m.Groups[1].Value, Encoding.UTF8.GetBytes(m.Groups[2].Value));
+                        reply = Encoding.UTF8.GetBytes("{}");
+                    }
+                    else { string id = account + "/" + path.Split('/').Last(); files[id] = new KeyValuePair<string, byte[]>(files[id].Key, body); }
+                }
+            }
+            else if (path == "/drive/v3/files")
+            {
+                // One file per page, to exercise paging.
+                var all = files.Where(f => f.Key.StartsWith(account + "/")).OrderBy(f => f.Key).ToList();
+                var pm = Regex.Match(q, "pageToken=(\\d+)"); int p = pm.Success ? int.Parse(pm.Groups[1].Value) : 0;
+                string item = "";
+                if (p < all.Count) using (var md5 = MD5.Create())
+                    item = "{\"id\":\"" + all[p].Key.Split('/')[1] + "\",\"name\":\"" + all[p].Value.Key + "\",\"md5Checksum\":\"" + BitConverter.ToString(md5.ComputeHash(all[p].Value.Value)).Replace("-", "").ToLower() + "\"}";
+                reply = Encoding.UTF8.GetBytes("{" + (p + 1 < all.Count ? "\"nextPageToken\":\"" + (p + 1) + "\"," : "") + "\"files\":[" + item + "]}");
+            }
+            else reply = files[account + "/" + path.Split('/').Last()].Value;
+        }
+        c.Response.StatusCode = status;
+        c.Response.OutputStream.Write(reply, 0, reply.Length);
+        c.Response.Close();
+    }
+
+    static void Check(bool ok, string name) { if (ok) passed++; else failed++; Console.WriteLine((ok ? "OK   " : "FAIL ") + name); }
+
+    static T Wait<T>(Task<T> t) { WaitAny(t); return t.Result; }
+    static void WaitAny(Task t)
+    {
+        var f = new DispatcherFrame();
+        t.ContinueWith(x => f.Continue = false);
+        var until = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        until.Tick += (s, e) => { Console.WriteLine("TIMEOUT"); Environment.Exit(2); }; until.Start();
+        if (!t.IsCompleted) Dispatcher.PushFrame(f);
+        until.Stop();
+        if (t.IsFaulted) throw t.Exception;
+    }
+    static object Get(Daybook d, string n) { return typeof(Daybook).GetField(n, Any).GetValue(d); }
+    static void Set(Daybook d, string n, object v) { typeof(Daybook).GetField(n, Any).SetValue(d, v); }
+    static List<Entry> E(Daybook d) { return (List<Entry>)Get(d, "entries"); }
+    static bool Save(Daybook d, List<Entry> e) { return (bool)typeof(Daybook).GetMethod("Save", Any).Invoke(d, new object[] { e, d }); }
+    static void Add(Daybook d, string t) { Save(d, E(d).Concat(new[] { new Entry { Id = Guid.NewGuid(), Title = t, Date = DateTime.Today, IsEvent = true, Time = "10:30", Notes = "メモ" } }).ToList()); }
+    static void Put(Daybook d, string from, string to) { Save(d, E(d).Select(x => x.Title == from ? new Entry { Id = x.Id, Title = to, Date = x.Date, IsEvent = x.IsEvent, Time = x.Time, Notes = x.Notes } : x).ToList()); }
+    static void Del(Daybook d, string t) { Save(d, E(d).Where(x => x.Title != t).ToList()); }
+    static string T(Daybook d) { return string.Join(",", E(d).Select(x => x.Title).OrderBy(x => x, StringComparer.Ordinal)); }
+    static bool Sync(Daybook d) { return Wait(d.SyncAsync()); }
+    static void Both(Daybook a, Daybook b) { Sync(a); Sync(b); Sync(a); }
+    static string Err(Daybook d) { return (string)Get(d, "syncError"); }
+    static Daybook Open(string dir)
+    {
+        var d = new Daybook(new EntryStore(Path.Combine(dir, "entries.json")));
+        d.googleClient = new GoogleClient { Id = "test-id", Secret = "test" };
+        d.confirmGoogle = s => true;
+        return d;
+    }
+    static void Shot(Daybook d, string file)
+    {
+        Set(d, "page", 3); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        var v = (FrameworkElement)d.Content; v.Measure(new Size(1000, 620)); v.Arrange(new Rect(0, 0, 1000, 620)); v.UpdateLayout();
+        var r = new RenderTargetBitmap(1000, 620, 96, 96, PixelFormats.Pbgra32); r.Render(v);
+        var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(file)) p.Save(s);
+        Set(d, "page", 0);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        string root = Path.Combine(args[0], "data" + Guid.NewGuid().ToString("N"));
+        new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start(); int port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+        var http = new HttpListener(); http.Prefixes.Add("http://localhost:" + port + "/"); http.Start();
+        Task.Run(() => { while (true) { var c = http.GetContext(); Task.Run(() => { try { Serve(c); } catch (Exception x) { Console.WriteLine("server " + x.Message); c.Response.Abort(); } }); } });
+        GoogleDrive.TokenUrl = "http://localhost:" + port + "/token"; GoogleDrive.ApiUrl = "http://localhost:" + port;
+        bool deny = false, mute = false;
+        GoogleDrive.OpenBrowser = url => Task.Run(() =>
+        {
+            if (mute) return;
+            Func<string, string> g = n => Uri.UnescapeDataString(Regex.Match(url, "[?&]" + n + "=([^&]+)").Groups[1].Value);
+            challenge = g("code_challenge"); lastScope = g("scope"); string back = g("redirect_uri");
+            using (var w = new WebClient()) { try { w.DownloadString(back + "?state=wrong&code=evil"); } catch (WebException) { } }
+            using (var w = new WebClient()) w.DownloadString(back + "?state=" + g("state") + (deny ? "&error=access_denied" : "&code=C%2F1"));
+        });
+
+        Daybook a = Open(root + "\\a"), b = Open(root + "\\b");
+        Shot(a, args[0] + "\\page-off.png");
+        Add(a, "A1"); Add(b, "B1");
+        Check(!Sync(a) && files.Count == 0, "not connected: nothing sent");
+        deny = true; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null && Err(a) != null, "denied sign-in"); deny = false;
+        mode = "noscope"; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null, "scope not granted"); mode = "";
+        mute = true; var pending = a.ConnectAsync(); ((CancellationTokenSource)Get(a, "signingIn")).Cancel(); WaitAny(pending); mute = false;
+        Check(Get(a, "login") == null && Get(a, "signingIn") == null, "sign-in cancelled");
+        a.confirmGoogle = s => false; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null && files.Count == 0, "confirm No sends nothing"); a.confirmGoogle = s => true;
+        WaitAny(a.ConnectAsync()); Check(Get(a, "login") != null && files.Count == 1, "sign-in with PKCE, wrong state ignored");
+        Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
+        WaitAny(b.ConnectAsync()); Sync(a);
+        Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");
+        Check(!Encoding.UTF8.GetString(File.ReadAllBytes(root + "\\a\\google-login.dat")).Contains("RefreshToken"), "login encrypted");
+        Shot(a, args[0] + "\\page-on.png");
+        int u = uploads; Sync(a); Sync(b); Check(uploads == u, "no change: no upload");
+        Put(a, "A1", "A1x"); Both(a, b); Check(T(b) == "A1x,B1", "edit travels");
+        var x1 = E(b).First(e => e.Title == "A1x"); Check(x1.IsEvent && x1.Time == "10:30" && x1.Notes == "メモ" && x1.Date == DateTime.Today, "all fields travel");
+        Save(b, E(b).Concat(new[] { new Entry { Id = Guid.NewGuid(), Title = "T", Priority = Priority.High, Done = true } }).ToList()); Both(b, a);
+        var t1 = E(a).First(e => e.Title == "T"); Check(t1.Done && !t1.IsEvent && t1.Date == null && t1.Priority == Priority.High, "to-do fields travel"); Del(a, "T"); Both(a, b);
+        Del(b, "B1"); Both(b, a); Check(T(a) == "A1x", "delete travels"); Both(a, b); Check(T(a) == "A1x" && T(b) == "A1x", "deleted stays deleted");
+        Put(a, "A1x", "fromA"); Sync(a); Put(b, "A1x", "fromB"); Both(b, a); Check(T(a) == T(b), "conflict converges: " + T(a));
+        Check(T(a) == "fromB" , "newer detected edit wins");
+        Put(a, "fromB", "older"); Thread.Sleep(50); Put(b, "fromB", "fromC"); Sync(b); Both(a, b); Check(T(a) == "fromC" && T(b) == "fromC", "older offline edit loses: " + T(a)); Put(a, "fromC", "fromB"); Both(a, b);
+        Add(a, "oA"); Add(b, "oB"); var ta = a.SyncAsync(); var tb = b.SyncAsync(); WaitAny(Task.WhenAll(ta, tb)); Both(a, b); Check(T(a) == "fromB,oA,oB" && T(a) == T(b), "simultaneous sync loses nothing");
+        mode = "down"; Add(a, "offline"); Check(!Sync(a) && T(a).Contains("offline") && (bool)Get(a, "syncDirty"), "offline keeps local change"); mode = ""; Both(a, b); Check(T(b).Contains("offline"), "sent after recovery");
+        mode = "noupload"; Add(a, "up"); Check(!Sync(a) && (bool)Get(a, "syncDirty"), "upload refused stays pending"); mode = ""; Both(a, b); Check(T(b).Contains("up"), "sent after refusal");
+        mode = "401once"; Check(Sync(a) && refreshes > 0, "access token renewed after 401");
+        a.Close(); a = Open(root + "\\a"); Check(Get(a, "login") != null, "login kept after restart"); u = uploads; Sync(a); Check(T(a) == T(b) && uploads == u, "restart syncs cleanly");
+        string full = T(a);
+        // Version 1.0 edits the same data file while this version is not running.
+        a.Close(); var store = new EntryStore(root + "\\a\\entries.json"); var l = store.Load(); l.RemoveAll(e => e.Title == "up"); l[0].Title = "by10"; store.Save(l);
+        a = Open(root + "\\a"); Both(a, b); Check(T(b) == T(a) && T(b).Contains("by10") && !T(b).Split(',').Contains("up"), "1.0 edits are picked up");
+        full = T(b);
+        a.Close(); File.Delete(root + "\\a\\entries.json"); a = Open(root + "\\a"); Add(a, "afterloss"); Set(a, "closeAllowed", true); a.Close(); a = Open(root + "\\a"); Both(a, b);
+        Check(T(b) == string.Join(",", (full + ",afterloss").Split(',').OrderBy(s => s, StringComparer.Ordinal)) && T(a) == T(b), "lost data file never deletes remote");
+        full = T(a); a.Close(); File.WriteAllText(root + "\\a\\google-sync.json", "{broken"); a = Open(root + "\\a"); Both(a, b); Check(T(a) == full && T(b) == full, "broken state file is safe");
+        a.Close(); File.WriteAllText(root + "\\a\\entries.json", "{broken"); a = Open(root + "\\a"); Check(!Sync(a) && File.ReadAllText(root + "\\a\\entries.json") == "{broken", "broken data file is not synced"); a.Close();
+        File.Delete(root + "\\a\\entries.json"); a = Open(root + "\\a"); Both(a, b); Check(T(a) == full && T(b) == full, "recovers from Google");
+        string key = "acct1/f99"; files[key] = new KeyValuePair<string, byte[]>("daybook-sync-z.json", Encoding.UTF8.GetBytes("{bad")); Check(!Sync(a) && T(a) == full, "damaged remote stops sync");
+        files[key] = new KeyValuePair<string, byte[]>("daybook-sync-z.json", Encoding.UTF8.GetBytes("{\"Version\":2,\"Records\":[]}")); Check(!Sync(a) && Err(a).Contains("新しいバージョン"), "newer format stops sync"); files.Remove(key);
+        mode = "expired"; Check(!Sync(a) && Get(a, "login") == null && T(a) == full, "expired login disconnects, data stays"); mode = "";
+        Del(a, "afterloss"); WaitAny(a.ConnectAsync()); Sync(b); Check(!T(b).Contains("afterloss") && T(a) == T(b), "delete while disconnected travels after reconnect");
+        full = T(a); a.Disconnect(null); Check(T(a) == full && !File.Exists(root + "\\a\\google-login.dat") && Sync(b), "disconnect keeps data and the other PC");
+        account = "acct2"; string seen = ""; a.confirmGoogle = s => { seen = s; return true; }; WaitAny(a.ConnectAsync()); Check(seen.Contains("別のアカウント") && T(a) == full, "other account: warned, nothing deleted");
+        // Edits made while a sync is in flight are kept and sent.
+        var run = a.SyncAsync(); Add(a, "inflight"); WaitAny(run); Sync(a); Check(files.Where(f => f.Key.StartsWith("acct2")).Any(f => Encoding.UTF8.GetString(f.Value.Value).Contains("inflight")), "edit during sync is sent");
+        // Closing with unsent changes sends them first.
+        a.ShowInTaskbar = false; a.WindowStartupLocation = WindowStartupLocation.Manual; a.Left = -5000; a.Show(); Sync(a);
+        Add(a, "onclose"); var closed = new TaskCompletionSource<bool>(); a.Closed += (s, e) => closed.SetResult(true); a.Close(); WaitAny(closed.Task);
+        Check(files.Where(f => f.Key.StartsWith("acct2")).Any(f => Encoding.UTF8.GetString(f.Value.Value).Contains("onclose")), "closing sends pending changes");
+        Console.WriteLine(passed + " passed, " + failed + " failed");
+        return failed;
+    }
+}

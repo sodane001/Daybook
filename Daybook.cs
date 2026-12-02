@@ -44,6 +44,8 @@ internal sealed class EntryStore
     private readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(List<Entry>));
 
     public EntryStore(string path) { this.path = Path.GetFullPath(path); }
+    public string FolderPath { get { return Path.GetDirectoryName(path); } }
+    public bool Exists { get { return File.Exists(path); } }
     public string MiniSidePath { get { return Path.Combine(Path.GetDirectoryName(path), "mini-side.txt"); } }
 
     public List<Entry> Load()
@@ -148,7 +150,7 @@ internal sealed class Theme
     }
 }
 
-internal sealed class Daybook : Window
+internal sealed partial class Daybook : Window
 {
     private static readonly CultureInfo Ja = CultureInfo.GetCultureInfo("ja-JP");
     private static readonly Priority[] Priorities = { Priority.High, Priority.Normal, Priority.Low };
@@ -222,12 +224,14 @@ internal sealed class Daybook : Window
             SystemEvents.UserPreferenceChanged -= PreferencesChanged;
             SystemParameters.StaticPropertyChanged -= SystemParametersChanged;
         };
+        StartGoogle();
         RefreshTheme();
     }
 
     private void RunWithTray()
     {
         var app = new Application();
+        app.SessionEnding += (sender, args) => closeAllowed = true; // Never hold up a Windows shutdown.
         using (var stream = typeof(Daybook).Assembly.GetManifestResourceStream("Daybook.ico"))
         {
             if (stream == null)
@@ -581,6 +585,7 @@ internal sealed class Daybook : Window
         AddNav("今日", "\uE823", 0);
         AddNav("To Do", "\uE73A", 1);
         AddNav("カレンダー", "\uE787", 2);
+        AddNav("Google 連携", "\uE895", 3);
 
         content = new StackPanel { Margin = new Thickness(26, 24, 26, 26) };
         scroll = new ScrollViewer
@@ -601,6 +606,7 @@ internal sealed class Daybook : Window
         if (page == 0) DrawToday();
         if (page == 1) DrawTasks();
         if (page == 2) DrawCalendar();
+        if (page == 3) DrawGoogle();
         if (offset > 0) scroll.ScrollToVerticalOffset(offset);
     }
 
@@ -977,6 +983,7 @@ internal sealed class Daybook : Window
         }
         entries = updated;
         Draw();
+        EntriesChanged();
         return true;
     }
 

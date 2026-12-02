@@ -1,4 +1,4 @@
-﻿param([string] $Version = '1.0.0')
+﻿param([string] $Version = '1.0.1')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -19,6 +19,17 @@ if ($Version -eq '1.0.0') {
     $replacementCeiling = '1.1.0'
     $replacementFlags = 512 # Include the ceiling in the replacement range.
 }
+# MSI needs three parts: 1.0.1 is the release called 1.01.
+$displayVersion = if ($parts[0] -eq 1 -and $parts[1] -eq 0 -and $parts[2] -gt 0 -and $parts[2] -lt 10) { '1.0' + $parts[2] } else { $Version }
+$upgradeRows = @("$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYBOOK")
+if ([version] $Version -gt [version] '1.0.0' -and [version] $Version -lt [version] '1.1.0') {
+    # Development builds used 1.1.0 to 1.2.1 before the numbering returned to 1.0.x. Replace those too.
+    $upgradeRows += "$upgradeCode|1.1.0|1.2.1||768||OLDERDAYBOOK"
+    $upgradeRows += "$upgradeCode|$Version|1.1.0||2||NEWERDAYBOOK"
+    $upgradeRows += "$upgradeCode|1.2.1|||2||NEWERDAYBOOK"
+}
+else { $upgradeRows += "$upgradeCode|$replacementCeiling|||2||NEWERDAYBOOK" }
+$upgradeRows = $upgradeRows -join "`r`n"
 $hasher = [Security.Cryptography.SHA256]::Create()
 try {
     $identity = [Text.Encoding]::ASCII.GetBytes($identityName)
@@ -189,6 +200,7 @@ ProductLanguage|1041
 ARPNOMODIFY|1
 ARPPRODUCTICON|Daybook.ico
 DefaultUIFont|BodyText
+REINSTALLMODE|amus
 SecureCustomProperties|OLDERDAYBOOK;NEWERDAYBOOK
 "@
 
@@ -288,7 +300,7 @@ Binary|Name
             $graphics.DrawIcon($logo, [Drawing.Rectangle]::new(46, 31, 108, 108))
             $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
             $graphics.DrawString('Daybook', $titleFont, [Drawing.Brushes]::White, 183, 27)
-            $graphics.DrawString("Version $Version", $versionFont, [Drawing.Brushes]::AliceBlue, 186, 92)
+            $graphics.DrawString("Version $displayVersion", $versionFont, [Drawing.Brushes]::AliceBlue, 186, 92)
             $bitmap.Save($bannerPath, [Drawing.Imaging.ImageFormat]::Bmp)
         }
         finally {
@@ -305,8 +317,7 @@ Binary|Name
 UpgradeCode|VersionMin|VersionMax|Language|Attributes|Remove|ActionProperty
 s38|S20|S20|S255|i4|S255|s72
 Upgrade|UpgradeCode|VersionMin|VersionMax|Language|Attributes
-$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYBOOK
-$upgradeCode|$replacementCeiling|||2||NEWERDAYBOOK
+$upgradeRows
 "@
 
         Add-Table 'LaunchCondition' @'
