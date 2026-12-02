@@ -18,6 +18,7 @@ using System.Windows.Threading;
 internal static class SyncTest
 {
     static readonly Dictionary<string, KeyValuePair<string, byte[]>> files = new Dictionary<string, KeyValuePair<string, byte[]>>();
+    static volatile string lastPage, lastPolicy;
     static string account = "acct1", challenge, mode = "", lastScope;
     static int uploads, next, failed, passed, refreshes;
     static readonly object gate = new object();
@@ -91,6 +92,32 @@ internal static class SyncTest
         until.Stop();
         if (t.IsFaulted) throw t.Exception;
     }
+    static void Today(Daybook d)
+    {
+        var keep = E(d);
+        Func<string, int, Priority, bool, Entry> t = (n, day, p, done) => new Entry { Id = Guid.NewGuid(), Title = n, Date = day == 99 ? (DateTime?)null : DateTime.Today.AddDays(day), Priority = p, Done = done };
+        Func<Entry[], List<string>> show = list =>
+        {
+            Set(d, "entries", list.ToList()); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+            var texts = new List<string>(); Action<DependencyObject> walk = null;
+            walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) texts.Add(l.Text); foreach (var c in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(c); };
+            walk((DependencyObject)d.Content); return texts;
+        };
+        var future = new[] { t("none", 99, Priority.High, false), t("later", 5, Priority.High, false), t("soonLow", 1, Priority.Low, false), t("soonHigh", 1, Priority.High, false), t("finished", 0, Priority.High, true) };
+        var r = show(future);
+        Check(r.Contains("全体の To Do") && !r.Contains("今日までの To Do"), "nothing due: whole list heading");
+        Check(string.Join(",", r.Where(x => future.Any(f => f.Title == x))) == "soonHigh,soonLow,later,none", "whole list: open only, by date and priority");
+        r = show(future.Concat(new[] { t("dueToday", 0, Priority.Low, false) }).ToArray());
+        Check(r.Contains("今日までの To Do") && r.Contains("dueToday") && !r.Contains("later") && !r.Contains("全体の To Do"), "due today: only due items");
+        r = show(future.Concat(new[] { t("overdue", -1, Priority.Low, false) }).ToArray());
+        Check(r.Contains("今日までの To Do") && r.Contains("overdue") && !r.Contains("later"), "overdue counts as due");
+        r = show(new[] { t("finished", 3, Priority.Low, true) });
+        Check(r.Contains("未完了の To Do はありません。") && !r.Contains("finished"), "nothing open: empty message");
+        Check(show(new Entry[0]).Contains("未完了の To Do はありません。"), "no data: empty message");
+        r = show(new[] { new Entry { Id = Guid.NewGuid(), Title = "event", Date = DateTime.Today.AddDays(2), IsEvent = true } });
+        Check(!r.Contains("event"), "events are not listed as to-dos");
+        Set(d, "entries", keep); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+    }
     static void Links(Daybook d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
@@ -151,7 +178,7 @@ internal static class SyncTest
             Func<string, string> g = n => Uri.UnescapeDataString(Regex.Match(url, "[?&]" + n + "=([^&]+)").Groups[1].Value);
             challenge = g("code_challenge"); lastScope = g("scope"); string back = g("redirect_uri");
             using (var w = new WebClient()) { try { w.DownloadString(back + "?state=wrong&code=evil"); } catch (WebException) { } }
-            using (var w = new WebClient()) w.DownloadString(back + "?state=" + g("state") + (deny ? "&error=access_denied" : "&code=C%2F1"));
+            using (var w = new WebClient { Encoding = Encoding.UTF8 }) { lastPage = w.DownloadString(back + "?state=" + g("state") + (deny ? "&error=access_denied" : "&code=C%2F1")); lastPolicy = w.ResponseHeaders["Content-Security-Policy"] + w.ResponseHeaders["Cache-Control"]; }
         });
 
         Daybook a = Open(root + "\\a"), b = Open(root + "\\b");
@@ -160,11 +187,18 @@ internal static class SyncTest
         Add(a, "A1"); Add(b, "B1");
         Check(!Sync(a) && files.Count == 0, "not connected: nothing sent");
         deny = true; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null && Err(a) != null, "denied sign-in"); deny = false;
+        for (int i = 0; i < 50 && lastPage == null; i++) Thread.Sleep(50);
+        Check(lastPage != null && lastPage.Contains("連携をキャンセルしました") && lastPage.TrimEnd().EndsWith("</html>"), "cancel page arrives whole");
+        lastPage = null;
         mode = "noscope"; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null, "scope not granted"); mode = "";
         mute = true; var pending = a.ConnectAsync(); ((CancellationTokenSource)Get(a, "signingIn")).Cancel(); WaitAny(pending); mute = false;
         Check(Get(a, "login") == null && Get(a, "signingIn") == null, "sign-in cancelled");
         a.confirmGoogle = s => false; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null && files.Count == 0, "confirm No sends nothing"); a.confirmGoogle = s => true;
         WaitAny(a.ConnectAsync()); Check(Get(a, "login") != null && files.Count == 1, "sign-in with PKCE, wrong state ignored");
+        Check(lastPage.Contains("ログインを確認しました") && lastPage.TrimEnd().EndsWith("</html>") && !lastPage.Contains("C/1"), "login page arrives whole");
+        Check(!Regex.IsMatch(lastPage, "https?://") && lastPolicy.Contains("default-src 'none'") && lastPolicy.Contains("no-store"), "login page loads nothing and is not cached");
+        File.WriteAllText(args[0] + "\\login-done.html", GoogleDrive.LoginPage(true)); File.WriteAllText(args[0] + "\\login-stop.html", GoogleDrive.LoginPage(false));
+        Today(a);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");

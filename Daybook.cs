@@ -652,7 +652,14 @@ internal sealed partial class Daybook : Window
 
         var due = entries.Where(e => !e.IsEvent && !e.Done && e.Date <= today)
             .OrderBy(e => e.Date).ThenByDescending(e => e.Priority).ThenBy(e => e.Title);
-        AddSection(content, "今日までの To Do", due, "今日までに対応する To Do はありません。");
+        if (due.Any()) AddSection(content, "今日までの To Do", due, null);
+        else
+        {
+            // Nothing is due yet, so show everything that is still open instead.
+            var open = entries.Where(e => !e.IsEvent && !e.Done)
+                .OrderBy(e => e.Date ?? DateTime.MaxValue).ThenByDescending(e => e.Priority).ThenBy(e => e.Title);
+            AddSection(content, "全体の To Do", open, "未完了の To Do はありません。");
+        }
         var events = entries.Where(e => e.IsEvent && IsDay(e, today)).OrderBy(e => e.Time);
         AddSection(content, "今日の予定", events, "今日の予定はありません。", Button("＋  予定を追加", () => Edit(null, true, today)));
     }

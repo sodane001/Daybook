@@ -365,6 +365,51 @@ internal sealed class GoogleDrive
         return new GoogleLogin { RefreshToken = refreshToken, AccountId = about.User.Id, Email = about.User.Email };
     }
 
+    /// <summary>The page the browser shows after the Google screen. It loads nothing from anywhere.</summary>
+    internal static string LoginPage(bool allowed)
+    {
+        return @"<!doctype html>
+<html lang='ja'>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Daybook</title>
+<style>
+:root { --desk: #cfe0fa; --card: #fff; --ink: #14223c; --muted: #52617c; --line: #d5deec; --blue: #1d50b0; --stop: #8c430d; color-scheme: light }
+@media (prefers-color-scheme: dark) {
+  :root { --desk: #1b2d4f; --card: #1a202b; --ink: #eef2f9; --muted: #a9b5c9; --line: #303a4b; --blue: #9dc1fb; --stop: #ffbd78; color-scheme: dark }
+}
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--desk); color: var(--ink);
+  font: 16px/1.8 'Segoe UI', 'Yu Gothic UI', Meiryo, sans-serif }
+main { width: 100%; max-width: 460px; background: var(--card); border-radius: 18px; padding: 44px 36px 36px; text-align: center;
+  box-shadow: 0 24px 60px -24px rgb(10 30 70 / .5) }
+svg { display: block; margin: 0 auto }
+h1 { margin: 24px 0 8px; font-size: 1.55rem; line-height: 1.4 }
+p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem }
+.done h1 { color: var(--blue) } .stop h1 { color: var(--stop) }
+.mark { stroke-dasharray: 60; animation: draw .5s .15s ease-out backwards }
+@keyframes draw { from { stroke-dashoffset: 60 } }
+@media (prefers-reduced-motion: reduce) { .mark { animation: none } }
+</style>
+<body>
+<main class='" + (allowed ? "done" : "stop") + @"'>
+<svg width='96' height='96' viewBox='0 0 96 96' role='img' aria-label='Daybook'>
+<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='#2f74e0'/><stop offset='1' stop-color='#19459c'/></linearGradient></defs>
+<rect x='2' y='2' width='92' height='92' rx='24' fill='url(#g)'/>
+<rect x='19' y='26' width='58' height='51' rx='8' fill='#f8fbff'/><path d='M19 42V34a8 8 0 0 1 8-8h42a8 8 0 0 1 8 8v8z' fill='#d0e4ff'/>
+<path d='M33 21v13M63 21v13' stroke='#f8fbff' stroke-width='7' stroke-linecap='round'/>
+" + (allowed ? "<path class='mark' d='M36 58l9 9 16-17' " : "<path class='mark' d='M39 51l18 17M57 51L39 68' ") +
+@"fill='none' stroke='#1d50b0' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/>
+</svg>
+" + (allowed ? @"<h1>ログインを確認しました</h1>
+<p>Daybook の画面に戻り、連携の確認に進んでください。</p>" : @"<h1>連携をキャンセルしました</h1>
+<p>連携するときは、Daybook の「Google 連携」からもう一度お試しください。</p>") + @"
+<p class='close'>このページは閉じて構いません。</p>
+</main>
+</body>
+</html>";
+    }
+
     private static string WaitForCode(TcpListener listener, string state, CancellationToken cancel)
     {
         var deadline = DateTime.UtcNow.AddMinutes(5);
@@ -400,10 +445,10 @@ internal sealed class GoogleDrive
                     string value;
                     bool ours = line[0] == "GET" && query.TryGetValue("state", out value) && value == state;
                     bool allowed = ours && query.ContainsKey("code");
-                    string text = !ours ? "Daybook" : allowed ? "ログインを確認しました。Daybook の画面に戻ってください。" : "連携はキャンセルされました。";
-                    var body = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Daybook</title><p style='font:18px sans-serif;margin:3em'>" + text);
+                    var body = Encoding.UTF8.GetBytes(ours ? LoginPage(allowed) : "<!doctype html><meta charset=utf-8><title>Daybook</title>");
                     var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (ours ? "200 OK" : "404 Not Found") +
-                        "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
+                        "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer" +
+                        "\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
                     try { stream.Write(head, 0, head.Length); stream.Write(body, 0, body.Length); }
                     catch (IOException) { }
                     if (allowed) return query["code"];
