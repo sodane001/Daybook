@@ -44,6 +44,7 @@ internal sealed class EntryStore
     private readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(List<Entry>));
 
     public EntryStore(string path) { this.path = Path.GetFullPath(path); }
+    public string MiniSidePath { get { return Path.Combine(Path.GetDirectoryName(path), "mini-side.txt"); } }
 
     public List<Entry> Load()
     {
@@ -191,6 +192,9 @@ internal sealed class Daybook : Window
     internal Daybook(EntryStore store)
     {
         this.store = store;
+        try { miniOnLeft = File.Exists(store.MiniSidePath) && File.ReadAllText(store.MiniSidePath) == "Left"; }
+        catch (IOException) { miniOnLeft = false; }
+        catch (UnauthorizedAccessException) { miniOnLeft = false; }
         try { entries = store.Load(); }
         catch (Exception error)
         {
@@ -235,11 +239,57 @@ internal sealed class Daybook : Window
             using (var menu = new Forms.ContextMenuStrip())
             using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Daybook", ContextMenuStrip = menu })
             {
+                menu.Items.Add("今日のミニ表示", null, (sender, args) => ShowMini());
                 menu.Items.Add("Daybook を開く", null, (sender, args) => OpenFromTray());
                 tray.MouseClick += (sender, args) =>
                 {
-                    if (args.Button == Forms.MouseButtons.Left) OpenFromTray();
+                    if (args.Button == Forms.MouseButtons.Left) ShowMini();
                 };
+                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+                string lastSummary = null;
+                DateTime lastDate = DateTime.MinValue;
+                Action refresh = () =>
+                {
+                    var date = DateTime.Today;
+                    var lines = MiniLines(date).ToList();
+                    string summary = lines.Count == 0 ? "今日の予定・To Do はありません" : string.Join("  /  ", lines);
+                    if (mini != null) PositionMini();
+                    if (lastSummary == summary && lastDate == date) return;
+                    lastSummary = summary;
+                    lastDate = date;
+                    tray.Text = "Daybook\n" + (summary.Length > 54 ? summary.Substring(0, 53) + "…" : summary);
+                    TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo { Description = summary };
+                    if (mini != null) DrawMini();
+                };
+                timer.Tick += (sender, args) => refresh();
+                var stripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                stripTimer.Tick += (sender, args) =>
+                {
+                    if (mini == null) return;
+                    var button = mini.Content as Button;
+                    if (button == null || button.IsMouseOver || miniPopup.IsOpen) return;
+                    PositionMini();
+                    var lines = MiniLines(DateTime.Today).ToList();
+                    if (lines.Count > 1)
+                    {
+                        miniIndex = (miniIndex + 1) % lines.Count;
+                        miniSummary.Text = lines[miniIndex];
+                    }
+                };
+                StateChanged += (sender, args) =>
+                {
+                    refresh();
+                    if (WindowState == WindowState.Minimized) Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (IsLoaded && WindowState == WindowState.Minimized && mini == null) ShowMini();
+                    }));
+                    else if (mini != null) mini.Close();
+                };
+                Activated += (sender, args) => refresh();
+                Closed += (sender, args) => { timer.Stop(); stripTimer.Stop(); if (mini != null) mini.Close(); };
+                refresh();
+                timer.Start();
+                stripTimer.Start();
                 tray.Visible = true;
                 app.Run(this);
                 tray.Visible = false;
@@ -247,6 +297,224 @@ internal sealed class Daybook : Window
         }
     }
 
+    private Window mini;
+    private int miniIndex;
+    private Popup miniPopup;
+    private TextBlock miniSummary;
+
+    private IEnumerable<string> MiniLines(DateTime date)
+    {
+        foreach (var item in entries.Where(e => e.IsEvent && e.Date == date).OrderBy(e => e.Time))
+            yield return (string.IsNullOrEmpty(item.Time) ? "終日" : item.Time) + "　" + item.Title;
+        foreach (var item in entries.Where(e => !e.IsEvent && !e.Done && e.Date <= date)
+            .OrderByDescending(e => e.Priority).ThenBy(e => e.Date).ThenBy(e => e.Title))
+            yield return "To Do　" + (item.Date < date ? "期限切れ・" : "") + PriorityName(item.Priority) + "　" + item.Title;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    private void ShowMini()
+    {
+        var dialog = OwnedWindows.Cast<Window>().FirstOrDefault(w => w.IsVisible);
+        if (dialog != null) { dialog.Activate(); return; }
+        if (WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+        if (mini != null) { mini.Activate(); return; }
+        miniIndex = 0;
+        mini = new Window
+        {
+            Title = "Daybook · 今日", Width = 250, Height = 32, AllowsTransparency = true, ShowActivated = false, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, FontFamily = FontFamily
+        };
+        mini.Closed += (sender, args) =>
+        {
+            if (miniPopup != null) miniPopup.IsOpen = false;
+            miniPopup = null;
+            miniSummary = null;
+            mini = null;
+        };
+        mini.PreviewKeyDown += (sender, args) => { if (args.Key == Key.Escape) mini.Close(); };
+        DrawMini();
+        mini.Show();
+        PositionMini();
+        var visibilityTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        visibilityTimer.Tick += (sender, args) =>
+        {
+            if (mini != null && !miniPopup.IsOpen) PositionMini();
+        };
+        mini.Closed += (sender, args) => visibilityTimer.Stop();
+        visibilityTimer.Start();
+    }
+
+    private bool miniOnLeft;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BarRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out BarRect rect);
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Drawing.Point point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    private static void RestoreMiniAboveTaskbar(IntPtr miniHandle, IntPtr taskbar, Drawing.Point center)
+    {
+        // A taskbar click can reorder two topmost windows without moving either.
+        if (GetAncestor(WindowFromPoint(center), 2) == taskbar)
+            SetWindowPos(miniHandle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); // No move, resize or activation.
+    }
+
+    private void PositionMini()
+    {
+        var handle = new WindowInteropHelper(mini).Handle;
+        var bar = FindWindow("Shell_TrayWnd", null);
+        BarRect bounds;
+        if (handle == IntPtr.Zero || !GetWindowRect(bar, out bounds)) return;
+        var source = HwndSource.FromHwnd(handle);
+        if (source == null || source.CompositionTarget == null) return;
+        var scale = source.CompositionTarget.TransformToDevice;
+        int left = bounds.Left + (int)(48 * scale.M11);
+        int right = bounds.Right - (int)(150 * scale.M11);
+        BarRect tray;
+        if (GetWindowRect(FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null), out tray) && tray.Left > left)
+            right = tray.Left - 4;
+        bool vertical = bounds.Bottom - bounds.Top > bounds.Right - bounds.Left;
+        int width = vertical ? bounds.Right - bounds.Left : Math.Min((int)(250 * scale.M11), Math.Max(1, right - left));
+        int height = Math.Min((int)(32 * scale.M22), bounds.Bottom - bounds.Top);
+        int x = vertical ? bounds.Left : miniOnLeft ? left : right - width;
+        int y = vertical ? (miniOnLeft ? bounds.Top + 48 : bounds.Bottom - height - 150)
+            : bounds.Top + (bounds.Bottom - bounds.Top - height) / 2;
+        BarRect current;
+        if (GetWindowRect(handle, out current) && current.Left == x && current.Top == y &&
+            current.Right == x + width && current.Bottom == y + height)
+        {
+            RestoreMiniAboveTaskbar(handle, bar, new Drawing.Point(x + width / 2, y + height / 2));
+            return;
+        }
+        SetWindowPos(handle, new IntPtr(-1), x, y, width, height, 0x0010);
+    }
+
+    private void ChooseMiniSide(bool left)
+    {
+        try
+        {
+            var path = store.MiniSidePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var temp = path + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, left ? "Left" : "Right");
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(mini, "表示位置を保存できませんでした。\n" + error.Message, "Daybook");
+            return;
+        }
+        miniOnLeft = left;
+        PositionMini();
+    }
+
+    private void DrawMini()
+    {
+        var lines = MiniLines(DateTime.Today).ToList();
+        if (miniPopup != null) miniPopup.IsOpen = false;
+        miniIndex = lines.Count == 0 ? 0 : miniIndex % lines.Count;
+        miniSummary = Label(lines.Count == 0 ? "予定・To Do なし" : lines[miniIndex], 13, theme.Ink);
+        miniSummary.TextTrimming = TextTrimming.CharacterEllipsis;
+        var strip = new DockPanel();
+        var mark = BrandMark(22, 12);
+        mark.Margin = new Thickness(0, 0, 7, 0);
+        strip.Children.Add(mark);
+        var today = Label("今日", 12, theme.Accent, FontWeights.SemiBold);
+        today.Margin = new Thickness(0, 0, 7, 0);
+        strip.Children.Add(today);
+        var expand = Glyph("\uE70E", theme.Muted, 10);
+        expand.Margin = new Thickness(4, 0, 0, 0);
+        DockPanel.SetDock(expand, Dock.Right);
+        strip.Children.Add(expand);
+        strip.Children.Add(miniSummary);
+
+        miniPopup = new Popup { Placement = PlacementMode.Top, StaysOpen = false, AllowsTransparency = true };
+        Action open = () =>
+        {
+            miniPopup.Child = MiniAgenda();
+            miniPopup.IsOpen = true;
+            miniPopup.Child.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        };
+        var button = Button(strip, open, card: true);
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.MinHeight = 0;
+        button.Padding = new Thickness(5, 1, 7, 1);
+        button.ToolTip = "今日の一覧と表示位置";
+        button.MouseRightButtonUp += (sender, args) => { args.Handled = true; open(); };
+        miniPopup.PlacementTarget = button;
+        mini.Background = Brushes.Transparent;
+        mini.Content = button;
+    }
+
+    private Border BrandMark(int size, int glyphSize)
+    {
+        return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size / 4.0),
+            Background = theme.Accent, Child = Glyph("\uE787", theme.AccentInk, glyphSize) };
+    }
+
+    private Border MiniAgenda()
+    {
+        var body = new StackPanel { Width = 300, Margin = new Thickness(13) };
+        var heading = new DockPanel();
+        var close = Button("×", () => mini.Close());
+        close.ToolTip = "ミニ表示を閉じる";
+        DockPanel.SetDock(close, Dock.Right);
+        heading.Children.Add(close);
+        heading.Children.Add(Label(DateTime.Today.ToString("M月d日（ddd）", Ja), 18, theme.Ink, FontWeights.SemiBold));
+        body.Children.Add(heading);
+
+        var rows = new StackPanel();
+        foreach (string line in MiniLines(DateTime.Today).DefaultIfEmpty("今日の予定・To Do はありません。"))
+        {
+            var row = new DockPanel { Margin = new Thickness(2, 6, 2, 6) };
+            var icon = Glyph(line.StartsWith("To Do　", StringComparison.Ordinal) ? "\uE73A" : "\uE787", theme.Accent, 14);
+            icon.Margin = new Thickness(2, 0, 9, 0);
+            row.Children.Add(icon);
+            var text = Label(line, 13, theme.Ink);
+            text.TextWrapping = TextWrapping.Wrap;
+            row.Children.Add(text);
+            rows.Children.Add(row);
+        }
+        var scroll = new ScrollViewer { Content = rows, MaxHeight = 230, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        scroll.Resources.Add(typeof(ScrollBar), scrollbarStyle);
+        body.Children.Add(scroll);
+        body.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(0, 8, 0, 8) });
+        var actions = new DockPanel();
+        var openMain = Button("本体を開く", OpenFromTray, card: true);
+        DockPanel.SetDock(openMain, Dock.Right);
+        actions.Children.Add(openMain);
+        actions.Children.Add(Label("表示位置", 12, theme.Muted));
+        foreach (bool left in new[] { true, false })
+        {
+            var side = Button(left ? "左側" : "右側", () => { ChooseMiniSide(left); DrawMini(); }, selected: miniOnLeft == left);
+            side.Margin = new Thickness(4, 0, 0, 0);
+            side.HorizontalAlignment = HorizontalAlignment.Left;
+            actions.Children.Add(side);
+        }
+        body.Children.Add(actions);
+        var frame = Card(body, new Thickness(0));
+        frame.SetValue(System.Windows.Documents.TextElement.FontFamilyProperty, FontFamily);
+        frame.PreviewKeyDown += (sender, args) =>
+        {
+            if (args.Key == Key.Escape) { miniPopup.IsOpen = false; args.Handled = true; }
+        };
+        return frame;
+    }
     private void OpenFromTray()
     {
         var dialog = OwnedWindows.Cast<Window>().FirstOrDefault(window => window.IsVisible);
@@ -278,6 +546,7 @@ internal sealed class Daybook : Window
         Foreground = theme.Ink;
         theme.ApplyCaption(this);
         Draw();
+        if (mini != null) DrawMini();
     }
 
     private static DateTime FirstOfMonth(DateTime date) { return new DateTime(date.Year, date.Month, 1); }
@@ -304,11 +573,7 @@ internal sealed class Daybook : Window
             Child = sidebar
         });
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 2, 0, 30) };
-        brand.Children.Add(new Border
-        {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = theme.Accent,
-            Child = Glyph("\uE787", theme.AccentInk, 16)
-        });
+        brand.Children.Add(BrandMark(34, 16));
         var name = Label("Daybook", 21, theme.Ink, FontWeights.SemiBold);
         name.Margin = new Thickness(10, 0, 0, 0);
         brand.Children.Add(name);

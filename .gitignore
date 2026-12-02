@@ -1,0 +1,6 @@
+# Google の OAuth クライアント。公開しない。
+google-client.json
+
+# ビルドで作られるもの（インストーラーは Releases に載せる）
+*.exe
+*.msi

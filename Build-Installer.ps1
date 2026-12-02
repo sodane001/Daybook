@@ -15,7 +15,7 @@ $replacementCeiling = $Version
 $replacementFlags = 0
 if ($Version -eq '1.0.0') {
     # This release reuses the display version and replaces the original 1.0.0 and 1.1.0 packages.
-    $identityName = "$identityName/refresh"
+    $identityName = "$identityName/taskbar-visibility-launch"
     $replacementCeiling = '1.1.0'
     $replacementFlags = 512 # Include the ceiling in the replacement range.
 }
@@ -273,7 +273,33 @@ Name|Data
 s72|v0
 Binary|Name
 '@
-        $database.AddStream('Binary', 'SetupLogo', $icon)
+        # Render the header at double resolution for Windows display scaling.
+        Add-Type -AssemblyName System.Drawing
+        $bannerPath = Join-Path $stage 'SetupBanner.bmp'
+        $bitmap = [Drawing.Bitmap]::new(980, 170, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $bounds = [Drawing.Rectangle]::new(0, 0, 980, 170)
+        $gradient = [Drawing.Drawing2D.LinearGradientBrush]::new($bounds, [Drawing.Color]::FromArgb(22,49,98), [Drawing.Color]::FromArgb(41,105,164), 0.0)
+        $logo = [Drawing.Icon]::new($icon, 128, 128)
+        $titleFont = [Drawing.Font]::new('Segoe UI', 42, [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Pixel)
+        $versionFont = [Drawing.Font]::new('Segoe UI', 24, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+        try {
+            $graphics.FillRectangle($gradient, $bounds)
+            $graphics.DrawIcon($logo, [Drawing.Rectangle]::new(46, 31, 108, 108))
+            $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+            $graphics.DrawString('Daybook', $titleFont, [Drawing.Brushes]::White, 183, 27)
+            $graphics.DrawString("Version $Version", $versionFont, [Drawing.Brushes]::AliceBlue, 186, 92)
+            $bitmap.Save($bannerPath, [Drawing.Imaging.ImageFormat]::Bmp)
+        }
+        finally {
+            $versionFont.Dispose()
+            $titleFont.Dispose()
+            $logo.Dispose()
+            $gradient.Dispose()
+            $graphics.Dispose()
+            $bitmap.Dispose()
+        }
+        $database.AddStream('Binary', 'SetupBanner', $bannerPath)
 
         Add-Table 'Upgrade' @"
 UpgradeCode|VersionMin|VersionMax|Language|Attributes|Remove|ActionProperty
@@ -339,7 +365,6 @@ TextStyle|FaceName|Size|Color|StyleBits
 s72|l32|i2|I4|I2
 TextStyle|TextStyle
 BodyText|Yu Gothic UI|10||0
-ProductText|Segoe UI|22||1
 HeadingText|Yu Gothic UI|15||1
 '@
 
@@ -370,7 +395,7 @@ Progress|Body|Text|24|113|344|27|3||Daybook のファイルとスタートメニ
 Progress|Meter|ProgressBar|24|153|344|12|3||進行状況||
 Progress|CancelButton|PushButton|298|197|70|22|3||キャンセル|CancelButton|
 Complete|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook を使う準備ができました||
-Complete|Body|Text|24|113|344|38|3||スタートメニューを開き、「Daybook」を検索して起動してください。||
+Complete|Body|Text|24|113|344|38|3||「完了」を押すと Daybook が起動します。||
 Complete|RemovalHeading|Text|24|83|344|24|2||{\HeadingText}アンインストールが完了しました||
 Complete|RemovalBody|Text|24|113|344|38|2||登録した To Do や予定はこの PC に残っています。||
 Complete|FinishButton|PushButton|298|197|70|22|3||完了|FinishButton|
@@ -382,10 +407,7 @@ ConfirmCancel|StopButton|PushButton|88|58|79|22|3||キャンセルする|Continu
 ConfirmCancel|ContinueButton|PushButton|175|58|84|22|3||続ける|StopButton|
 '@
         $brandControls = foreach ($dialog in 'Ready', 'Progress', 'Complete', 'Failed') {
-            "$dialog|Logo|Icon|24|13|42|44|7340033||SetupLogo||"
-            "$dialog|Product|Text|76|12|292|28|3||{\ProductText}Daybook||"
-            "$dialog|Version|Text|78|42|290|16|3||バージョン [ProductVersion]||"
-            "$dialog|TopLine|Line|0|68|392|1|1||||"
+            "$dialog|Banner|Bitmap|0|0|392|68|1||SetupBanner||"
             "$dialog|BottomLine|Line|0|189|392|1|1||||"
         }
         Add-Table 'Control' ($controls + "`r`n" + ($brandControls -join "`r`n"))
@@ -399,7 +421,8 @@ Ready|CancelButton|EndDialog|Exit|1|1
 Progress|CancelButton|SpawnDialog|ConfirmCancel|1|1
 ConfirmCancel|ContinueButton|EndDialog|Return|1|1
 ConfirmCancel|StopButton|EndDialog|Exit|1|1
-Complete|FinishButton|EndDialog|Return|1|1
+Complete|FinishButton|MsiLaunchApp|[#Daybook.exe]|NOT (REMOVE="ALL")|1
+Complete|FinishButton|EndDialog|Return|1|2
 Failed|CloseButton|EndDialog|Return|1|1
 '@
 
