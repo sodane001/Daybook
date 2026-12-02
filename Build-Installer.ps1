@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.1.0')
+﻿param([string] $Version = '2.1.1')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -314,6 +314,20 @@ Binary|Name
         }
         $database.AddStream('Binary', 'SetupBanner', $bannerPath)
 
+        # Ends the installed Daybook before its files are replaced.
+        $closer = Join-Path $stage 'DaybookCloser.exe'
+        & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /optimize+ /codepage:65001 ('/out:' + $closer) (Join-Path $PSScriptRoot 'DaybookCloser.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Closer compilation failed.' }
+        $database.AddStream('Binary', 'DaybookCloser', $closer)
+
+        Add-Table 'CustomAction' @'
+Action|Type|Source|Target
+s72|i2|S72|S255
+CustomAction|Action
+CloseDaybook|66|DaybookCloser|
+LaunchDaybook|210|Daybook.exe|
+'@
+
         Add-Table 'Upgrade' @"
 UpgradeCode|VersionMin|VersionMax|Language|Attributes|Remove|ActionProperty
 s38|S20|S20|S255|i4|S255|s72
@@ -338,6 +352,7 @@ LaunchConditions||100
 CostInitialize||800
 FileCost||900
 CostFinalize||1000
+CloseDaybook|UILevel < 5|1390
 InstallValidate||1400
 InstallInitialize||1500
 RemoveExistingProducts|OLDERDAYBOOK|1510
@@ -367,6 +382,7 @@ FileCost||900
 CostFinalize||1000
 Ready|NOT Installed|1200
 Progress||1250
+CloseDaybook||1260
 ExecuteAction||1300
 Complete||-1
 Failed||-3
@@ -403,7 +419,7 @@ Ready|Path|Text|24|164|344|24|131075||[INSTALLDIR]||
 Ready|InstallButton|PushButton|195|197|94|22|3||インストール|CancelButton|
 Ready|CancelButton|PushButton|298|197|70|22|3||キャンセル|InstallButton|
 Progress|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを実行しています||
-Progress|Body|Text|24|113|344|27|3||Daybook のファイルとスタートメニューを更新しています。||
+Progress|Body|Text|24|113|344|27|3||起動中の Daybook を終了し、ファイルとスタートメニューを更新しています。||
 Progress|Meter|ProgressBar|24|153|344|12|3||進行状況||
 Progress|CancelButton|PushButton|298|197|70|22|3||キャンセル|CancelButton|
 Complete|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook を使う準備ができました||
@@ -412,7 +428,7 @@ Complete|RemovalHeading|Text|24|83|344|24|2||{\HeadingText}アンインストー
 Complete|RemovalBody|Text|24|113|344|38|2||登録した To Do や予定はこの PC に残っています。||
 Complete|FinishButton|PushButton|298|197|70|22|3||完了|FinishButton|
 Failed|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを完了できませんでした||
-Failed|Body|Text|24|113|344|45|3||Daybook が起動中の場合は、通知領域のアイコンを右クリックして終了してください。表示されたエラーを確認してから、セットアップを再実行できます。||
+Failed|Body|Text|24|113|344|45|3||表示されたエラーを確認してから、セットアップを再実行できます。||
 Failed|CloseButton|PushButton|298|197|70|22|3||閉じる|CloseButton|
 ConfirmCancel|Prompt|Text|18|15|241|26|3||セットアップをキャンセルしますか？||
 ConfirmCancel|StopButton|PushButton|88|58|79|22|3||キャンセルする|ContinueButton|
@@ -433,7 +449,7 @@ Ready|CancelButton|EndDialog|Exit|1|1
 Progress|CancelButton|SpawnDialog|ConfirmCancel|1|1
 ConfirmCancel|ContinueButton|EndDialog|Return|1|1
 ConfirmCancel|StopButton|EndDialog|Exit|1|1
-Complete|FinishButton|MsiLaunchApp|[#Daybook.exe]|NOT (REMOVE="ALL")|1
+Complete|FinishButton|DoAction|LaunchDaybook|NOT (REMOVE="ALL")|1
 Complete|FinishButton|EndDialog|Return|1|2
 Failed|CloseButton|EndDialog|Return|1|1
 '@

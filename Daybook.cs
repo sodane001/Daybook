@@ -251,6 +251,7 @@ internal sealed partial class Daybook : Window
                 return;
             }
             using (var show = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, ShowSignal))
+            using (var quit = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, QuitSignal))
             using (var icon = new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize))
             using (var menu = new Forms.ContextMenuStrip())
             using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Daybook", ContextMenuStrip = menu })
@@ -269,6 +270,9 @@ internal sealed partial class Daybook : Window
                 menu.Items.Add("終了", null, (sender, args) => Quit());
                 var waiting = System.Threading.ThreadPool.RegisterWaitForSingleObject(show,
                     (state, timedOut) => Dispatcher.BeginInvoke(new Action(OpenFromTray)), null, -1, false);
+                // The installer asks for this before replacing the files.
+                var quitWaiting = System.Threading.ThreadPool.RegisterWaitForSingleObject(quit,
+                    (state, timedOut) => Dispatcher.BeginInvoke(new Action(QuitForUpdate)), null, -1, true);
                 hiddenInTray = () => ShowTrayHint(tray);
                 tray.MouseClick += (sender, args) =>
                 {
@@ -335,12 +339,14 @@ internal sealed partial class Daybook : Window
                 }
                 else app.Run(this);
                 waiting.Unregister(null);
+                quitWaiting.Unregister(null);
                 tray.Visible = false;
             }
         }
     }
 
     private const string ShowSignal = @"Local\Daybook.Show";
+    private const string QuitSignal = @"Local\Daybook.Quit";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private string AutoStartOffPath { get { return Path.Combine(store.FolderPath, "autostart-off.txt"); } }
@@ -407,6 +413,15 @@ internal sealed partial class Daybook : Window
         }
         if (quitting) return;
         quitting = true;
+        Close();
+    }
+
+    private void QuitForUpdate()
+    {
+        if (quitting) return;
+        quitting = true;
+        // Open editors are closed without saving; everything already saved is kept.
+        foreach (var owned in OwnedWindows.Cast<Window>().ToList()) owned.Close();
         Close();
     }
 
