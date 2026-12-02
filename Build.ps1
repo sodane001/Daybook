@@ -1,6 +1,6 @@
 param(
     [string] $OutputPath = (Join-Path $PSScriptRoot 'Daybook.exe'),
-    [version] $Version = '1.0.1'
+    [version] $Version = '1.0.2'
 )
 
 $ErrorActionPreference = 'Stop'

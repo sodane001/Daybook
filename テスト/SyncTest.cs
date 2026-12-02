@@ -91,6 +91,22 @@ internal static class SyncTest
         until.Stop();
         if (t.IsFaulted) throw t.Exception;
     }
+    static void Links(Daybook d, string state)
+    {
+        var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
+        Set(d, "page", 3); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        var found = new Dictionary<string, System.Windows.Controls.Button>();
+        Action<DependencyObject> walk = null;
+        walk = x => { var b = x as System.Windows.Controls.Button; if (b != null) found[System.Windows.Automation.AutomationProperties.GetName(b)] = b; foreach (var c in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(c); };
+        walk((DependencyObject)d.Content);
+        Action<string> click = n => found[n].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        GoogleDrive.OpenBrowser = opened.Add;
+        click("プライバシーポリシーをブラウザーで開く"); click("利用規約をブラウザーで開く");
+        Check(opened.SequenceEqual(new[] { "https://sodane001.pages.dev/daybook-privacy", "https://sodane001.pages.dev/daybook-terms" }), "links open the right pages: " + state);
+        GoogleDrive.OpenBrowser = u => { throw new InvalidOperationException("x"); };
+        click("利用規約をブラウザーで開く"); Check(Err(d).Contains("daybook-terms"), "browser failure is shown: " + state);
+        GoogleDrive.OpenBrowser = keep; Set(d, "syncError", null); Set(d, "page", 0);
+    }
     static object Get(Daybook d, string n) { return typeof(Daybook).GetField(n, Any).GetValue(d); }
     static void Set(Daybook d, string n, object v) { typeof(Daybook).GetField(n, Any).SetValue(d, v); }
     static List<Entry> E(Daybook d) { return (List<Entry>)Get(d, "entries"); }
@@ -139,7 +155,8 @@ internal static class SyncTest
         });
 
         Daybook a = Open(root + "\\a"), b = Open(root + "\\b");
-        Shot(a, args[0] + "\\page-off.png");
+        Shot(a, args[0] + "\\page-off.png"); Links(a, "not connected");
+        var clientless = a.googleClient; a.googleClient = null; Links(a, "no client"); a.googleClient = clientless;
         Add(a, "A1"); Add(b, "B1");
         Check(!Sync(a) && files.Count == 0, "not connected: nothing sent");
         deny = true; WaitAny(a.ConnectAsync()); Check(Get(a, "login") == null && Err(a) != null, "denied sign-in"); deny = false;
@@ -152,7 +169,7 @@ internal static class SyncTest
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");
         Check(!Encoding.UTF8.GetString(File.ReadAllBytes(root + "\\a\\google-login.dat")).Contains("RefreshToken"), "login encrypted");
-        Shot(a, args[0] + "\\page-on.png");
+        Shot(a, args[0] + "\\page-on.png"); Links(a, "connected");
         int u = uploads; Sync(a); Sync(b); Check(uploads == u, "no change: no upload");
         Put(a, "A1", "A1x"); Both(a, b); Check(T(b) == "A1x,B1", "edit travels");
         var x1 = E(b).First(e => e.Title == "A1x"); Check(x1.IsEvent && x1.Time == "10:30" && x1.Notes == "メモ" && x1.Date == DateTime.Today, "all fields travel");

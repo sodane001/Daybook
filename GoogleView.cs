@@ -11,6 +11,8 @@ using System.Windows.Threading;
 // The Google page and the sync schedule. Everything here runs on the UI thread except Task.Run bodies.
 internal sealed partial class Daybook
 {
+    internal const string PrivacyUrl = "https://sodane001.pages.dev/daybook-privacy";
+    internal const string TermsUrl = "https://sodane001.pages.dev/daybook-terms";
     internal GoogleClient googleClient = GoogleDrive.LoadClient();
     internal Func<string, bool> confirmGoogle;
     private SyncStore syncStore;
@@ -284,6 +286,33 @@ internal sealed partial class Daybook
         AddGoogleText(about, "・Google カレンダー、Gmail、ドライブのほかのファイルは読み取りません。", theme.Ink);
         AddGoogleText(about, "・変更の数秒後、起動時、2分ごとに自動で同期します。オフラインの間の変更は、接続後に同期します。", theme.Ink);
         AddGoogleText(about, "・同じ項目を複数の PC で変更したときは、新しい変更が残ります。", theme.Ink);
+
+        var links = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+        AddGoogleLink(links, "プライバシーポリシー", PrivacyUrl);
+        AddGoogleLink(links, "利用規約", TermsUrl);
+        about.Children.Add(links);
+    }
+
+    private void AddGoogleLink(Panel panel, string caption, string url)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Label(caption, 13, theme.Accent));
+        var icon = Glyph("\uE8A7", theme.Accent, 12);
+        icon.Margin = new Thickness(7, 0, 0, 0);
+        row.Children.Add(icon);
+        var button = Button(row, () =>
+        {
+            try { GoogleDrive.OpenBrowser(url); }
+            catch (Exception error)
+            {
+                syncError = "ページを開けませんでした。" + url + " をブラウザーで開いてください。" + error.Message;
+                RefreshGooglePage();
+            }
+        }, card: true);
+        button.Margin = new Thickness(0, 0, 8, 6);
+        button.ToolTip = url;
+        System.Windows.Automation.AutomationProperties.SetName(button, caption + "をブラウザーで開く");
+        panel.Children.Add(button);
     }
 
     private static void AddGoogleText(Panel panel, string text, System.Windows.Media.Brush color)
