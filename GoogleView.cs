@@ -184,7 +184,7 @@ internal sealed partial class Daybook
         {
             try
             {
-                Activate();
+                OpenFromTray(); // The window may be hidden in the notification area.
                 var state = syncStore.LoadState();
                 string text = (found.Email ?? "選択したアカウント") + " と連携します。\n\nこの PC の予定・To Do（" + entries.Count +
                     "件）を、Google に保存されている Daybook のデータと一つにまとめます。";

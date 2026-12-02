@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.0.0')
+﻿param([string] $Version = '2.0.1')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -411,7 +411,7 @@ Complete|RemovalHeading|Text|24|83|344|24|2||{\HeadingText}アンインストー
 Complete|RemovalBody|Text|24|113|344|38|2||登録した To Do や予定はこの PC に残っています。||
 Complete|FinishButton|PushButton|298|197|70|22|3||完了|FinishButton|
 Failed|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを完了できませんでした||
-Failed|Body|Text|24|113|344|45|3||Daybook が起動中の場合は閉じてください。表示されたエラーを確認してから、セットアップを再実行できます。||
+Failed|Body|Text|24|113|344|45|3||Daybook が起動中の場合は、通知領域のアイコンを右クリックして終了してください。表示されたエラーを確認してから、セットアップを再実行できます。||
 Failed|CloseButton|PushButton|298|197|70|22|3||閉じる|CloseButton|
 ConfirmCancel|Prompt|Text|18|15|241|26|3||セットアップをキャンセルしますか？||
 ConfirmCancel|StopButton|PushButton|88|58|79|22|3||キャンセルする|ContinueButton|

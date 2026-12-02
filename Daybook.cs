@@ -177,7 +177,15 @@ internal sealed partial class Daybook : Window
             catch (System.Threading.AbandonedMutexException) { acquired = true; }
             if (!acquired)
             {
-                MessageBox.Show("Daybook はすでに起動しています。", "Daybook");
+                try
+                {
+                    AllowSetForegroundWindow(-1); // Let the running Daybook come to the front.
+                    using (var show = System.Threading.EventWaitHandle.OpenExisting(ShowSignal)) show.Set();
+                }
+                catch (System.Threading.WaitHandleCannotBeOpenedException)
+                {
+                    MessageBox.Show("Daybook はすでに起動しています。", "Daybook");
+                }
                 return;
             }
             try
@@ -239,12 +247,18 @@ internal sealed partial class Daybook : Window
                 app.Run(this);
                 return;
             }
-            using (var icon = new Drawing.Icon(stream, 16, 16))
+            using (var show = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, ShowSignal))
+            using (var icon = new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize))
             using (var menu = new Forms.ContextMenuStrip())
             using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Daybook", ContextMenuStrip = menu })
             {
                 menu.Items.Add("今日のミニ表示", null, (sender, args) => ShowMini());
                 menu.Items.Add("Daybook を開く", null, (sender, args) => OpenFromTray());
+                menu.Items.Add(new Forms.ToolStripSeparator());
+                menu.Items.Add("終了", null, (sender, args) => Quit());
+                var waiting = System.Threading.ThreadPool.RegisterWaitForSingleObject(show,
+                    (state, timedOut) => Dispatcher.BeginInvoke(new Action(OpenFromTray)), null, -1, false);
+                hiddenInTray = () => ShowTrayHint(tray);
                 tray.MouseClick += (sender, args) =>
                 {
                     if (args.Button == Forms.MouseButtons.Left) ShowMini();
@@ -296,9 +310,59 @@ internal sealed partial class Daybook : Window
                 stripTimer.Start();
                 tray.Visible = true;
                 app.Run(this);
+                waiting.Unregister(null);
                 tray.Visible = false;
             }
         }
+    }
+
+    private const string ShowSignal = @"Local\Daybook.Show";
+    private Action hiddenInTray; // Set only while the notification icon is available.
+    private bool quitting;
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int process);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr window);
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs args)
+    {
+        if (hiddenInTray != null && !quitting && !closeAllowed)
+        {
+            args.Cancel = true;
+            Hide();
+            if (syncDirty) SyncLater();
+            hiddenInTray();
+            return;
+        }
+        base.OnClosing(args);
+    }
+
+    private void Quit()
+    {
+        // An open editor or message must be answered first.
+        if (OwnedWindows.Cast<Window>().Any(w => w.IsVisible) || !IsWindowEnabled(new WindowInteropHelper(this).Handle))
+        {
+            OpenFromTray();
+            return;
+        }
+        if (quitting) return;
+        quitting = true;
+        Close();
+    }
+
+    private void ShowTrayHint(Forms.NotifyIcon tray)
+    {
+        var path = Path.Combine(store.FolderPath, "tray-hint.txt");
+        try
+        {
+            if (File.Exists(path)) return;
+            Directory.CreateDirectory(store.FolderPath);
+            File.WriteAllText(path, "1");
+        }
+        catch (IOException) { return; }
+        catch (UnauthorizedAccessException) { return; }
+        tray.ShowBalloonTip(5000, "Daybook は起動しています", "終了するときは、通知領域のアイコンを右クリックして「終了」を選びます。", Forms.ToolTipIcon.None);
     }
 
     private Window mini;
@@ -322,7 +386,7 @@ internal sealed partial class Daybook : Window
     {
         var dialog = OwnedWindows.Cast<Window>().FirstOrDefault(w => w.IsVisible);
         if (dialog != null) { dialog.Activate(); return; }
-        if (WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
+        if (IsVisible && WindowState != WindowState.Minimized) WindowState = WindowState.Minimized;
         if (mini != null) { mini.Activate(); return; }
         miniIndex = 0;
         mini = new Window
@@ -527,7 +591,9 @@ internal sealed partial class Daybook : Window
             dialog.Activate();
             return;
         }
+        if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (mini != null) mini.Close();
         Activate();
     }
 
