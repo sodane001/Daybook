@@ -118,6 +118,51 @@ internal static class SyncTest
         Check(!r.Contains("event"), "events are not listed as to-dos");
         Set(d, "entries", keep); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
     }
+    static void Schedule(Daybook d)
+    {
+        var keep = E(d);
+        Func<string, string, string, Entry> ev = (n, s, e) => new Entry { Id = Guid.NewGuid(), Title = n, Date = DateTime.Today, IsEvent = true, Time = s, EndTime = e };
+        var a = ev("A", "10:00", "11:00"); var b = ev("B", "10:30", "12:00"); var c = ev("C", "13:00", null); var z = ev("Z", "14:00", "13:00");
+        var r = Daybook.Arrange(new[] { c, b, a, z }).ToDictionary(x => x.Item1.Title);
+        Check(r["A"].Item4 == 0 && r["B"].Item4 == 1 && r["A"].Item5 == 2 && r["B"].Item5 == 2, "overlapping events side by side");
+        Check(r["C"].Item4 == 0 && r["C"].Item5 == 1 && r["C"].Item3 == 13 * 60 + 30, "no end time: short block alone");
+        Check(r["Z"].Item3 == 14 * 60 + 30, "end before start: treated as no end");
+        var d1 = ev("D", "10:00", "11:00"); var d2 = ev("E", "11:00", "12:00");
+        Check(Daybook.Arrange(new[] { d1, d2 }).All(x => x.Item5 == 1), "back to back: full width");
+        Check(Daybook.BusyMinutes(new[] { a, b, c }) == 120, "busy time counts overlap once");
+        Check(Daybook.TimeRange(a) == "10:00–11:00" && Daybook.TimeRange(c) == "13:00" && Daybook.TimeRange(ev("F", "", null)) == "終日", "time range text");
+        Func<List<string>> texts = () =>
+        {
+            typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+            var list = new List<string>(); Action<DependencyObject> walk = null;
+            walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) list.Add(l.Text); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+            walk((DependencyObject)d.Content); return list;
+        };
+        var tomorrow = ev("tomorrow", "09:00", "10:00"); tomorrow.Date = DateTime.Today.AddDays(1);
+        var todo = new Entry { Id = Guid.NewGuid(), Title = "todoToday", Date = DateTime.Today };
+        Set(d, "entries", new List<Entry> { a, b, c, ev("allday", "", null), todo, tomorrow });
+        Set(d, "scheduleDay", DateTime.Today); Set(d, "page", 4);
+        var t = texts();
+        Check(t.Contains("スケジュール") && t.Contains("A") && t.Contains("B") && !t.Contains("tomorrow"), "schedule shows the day only");
+        Check(t.Contains("終日の予定・この日の To Do") && t.Contains("allday") && t.Contains("todoToday"), "all-day events and to-dos listed");
+        Check(t.Any(x => x.Contains("3 件") && x.Contains("2時間")), "summary counts events and busy time: " + string.Join("|", t.Where(x => x.Contains("件"))));
+        Check(t.Contains("00:00") && t.Contains("23:00"), "all 24 hours shown");
+        Set(d, "scheduleDay", DateTime.Today.AddDays(1)); t = texts();
+        Check(t.Contains("tomorrow") && !t.Contains("A") && t.Any(x => x.Contains("1 件")), "next day");
+        // An older version (before 2.1.0) sends the same change without the end time.
+        var mine = new Dictionary<Guid, SyncRecord> { { a.Id, new SyncRecord { Id = a.Id, Stamp = 5, Entry = a } } };
+        var old = new Entry { Id = a.Id, Title = a.Title, Date = a.Date, IsEvent = true, Time = a.Time };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = a.Id, Stamp = 5, Entry = old } });
+        Check(mine[a.Id].Entry.EndTime == "11:00", "older version does not erase the end time");
+        mine[a.Id] = new SyncRecord { Id = a.Id, Stamp = 5, Entry = old };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = a.Id, Stamp = 5, Entry = a } });
+        Check(mine[a.Id].Entry.EndTime == "11:00", "end time is taken from a newer version");
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = a.Id, Stamp = 6, Entry = old } });
+        Check(mine[a.Id].Entry.EndTime == null, "a newer change still wins");
+        var known = new[] { new SyncRecord { Id = a.Id, Stamp = 5, Entry = old } };
+        Check(SyncMerge.Detect(known, new List<Entry> { a })[a.Id].Stamp > 5, "end time edit is detected");
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+    }
     static void Links(Daybook d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
@@ -199,6 +244,7 @@ internal static class SyncTest
         Check(!Regex.IsMatch(lastPage, "https?://") && lastPolicy.Contains("default-src 'none'") && lastPolicy.Contains("no-store"), "login page loads nothing and is not cached");
         File.WriteAllText(args[0] + "\\login-done.html", GoogleDrive.LoginPage(true)); File.WriteAllText(args[0] + "\\login-stop.html", GoogleDrive.LoginPage(false));
         Today(a);
+        Schedule(a);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");
@@ -207,6 +253,8 @@ internal static class SyncTest
         int u = uploads; Sync(a); Sync(b); Check(uploads == u, "no change: no upload");
         Put(a, "A1", "A1x"); Both(a, b); Check(T(b) == "A1x,B1", "edit travels");
         var x1 = E(b).First(e => e.Title == "A1x"); Check(x1.IsEvent && x1.Time == "10:30" && x1.Notes == "メモ" && x1.Date == DateTime.Today, "all fields travel");
+        Save(a, E(a).Select(x => x.Title == "A1x" ? new Entry { Id = x.Id, Title = x.Title, Date = x.Date, IsEvent = true, Time = x.Time, EndTime = "11:45", Notes = x.Notes } : x).ToList()); Both(a, b);
+        Check(E(b).First(e => e.Title == "A1x").EndTime == "11:45", "end time travels");
         Save(b, E(b).Concat(new[] { new Entry { Id = Guid.NewGuid(), Title = "T", Priority = Priority.High, Done = true } }).ToList()); Both(b, a);
         var t1 = E(a).First(e => e.Title == "T"); Check(t1.Done && !t1.IsEvent && t1.Date == null && t1.Priority == Priority.High, "to-do fields travel"); Del(a, "T"); Both(a, b);
         Del(b, "B1"); Both(b, a); Check(T(a) == "A1x", "delete travels"); Both(a, b); Check(T(a) == "A1x" && T(b) == "A1x", "deleted stays deleted");

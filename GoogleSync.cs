@@ -153,7 +153,7 @@ internal static class SyncMerge
     private static bool Same(Entry a, Entry b)
     {
         return a.Title == b.Title && (a.Notes ?? "") == (b.Notes ?? "") && a.Date == b.Date
-            && (a.Time ?? "") == (b.Time ?? "") && a.IsEvent == b.IsEvent && a.Done == b.Done && a.Priority == b.Priority;
+            && (a.Time ?? "") == (b.Time ?? "") && (a.EndTime ?? "") == (b.EndTime ?? "") && a.IsEvent == b.IsEvent && a.Done == b.Done && a.Priority == b.Priority;
     }
 
     /// <summary>Returns the known records updated with whatever changed locally since the last sync.</summary>
@@ -183,7 +183,14 @@ internal static class SyncMerge
         foreach (var theirs in remote)
         {
             SyncRecord ours;
-            if (!records.TryGetValue(theirs.Id, out ours) || theirs.Stamp > ours.Stamp || (theirs.Stamp == ours.Stamp
+            if (records.TryGetValue(theirs.Id, out ours) && theirs.Stamp == ours.Stamp && !theirs.Deleted && !ours.Deleted
+                && string.IsNullOrEmpty(theirs.Entry.EndTime) != string.IsNullOrEmpty(ours.Entry.EndTime))
+            {
+                // Before 2.1.0 the end time was unknown, so an older computer sends the same change without it.
+                if (!string.IsNullOrEmpty(theirs.Entry.EndTime)) records[theirs.Id] = theirs;
+                continue;
+            }
+            if (ours == null || theirs.Stamp > ours.Stamp || (theirs.Stamp == ours.Stamp
                 && string.CompareOrdinal(Encoding.UTF8.GetString(Json.Write(theirs)),
                     Encoding.UTF8.GetString(Json.Write(ours))) > 0))
                 records[theirs.Id] = theirs;

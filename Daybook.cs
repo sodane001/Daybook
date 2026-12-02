@@ -33,6 +33,7 @@ internal sealed class Entry
         set { Date = value == null ? (DateTime?)null : DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture); }
     }
     [DataMember] public string Time;
+    [DataMember(EmitDefaultValue = false)] public string EndTime; // Added in 2.1.0; older versions ignore it.
     [DataMember] public bool IsEvent;
     [DataMember] public bool Done;
     [DataMember(EmitDefaultValue = false)] public Priority Priority;
@@ -431,7 +432,7 @@ internal sealed partial class Daybook : Window
     private IEnumerable<string> MiniLines(DateTime date)
     {
         foreach (var item in entries.Where(e => e.IsEvent && e.Date == date).OrderBy(e => e.Time))
-            yield return (string.IsNullOrEmpty(item.Time) ? "終日" : item.Time) + "　" + item.Title;
+            yield return TimeRange(item) + "　" + item.Title;
         foreach (var item in entries.Where(e => !e.IsEvent && !e.Done && e.Date <= date)
             .OrderByDescending(e => e.Priority).ThenBy(e => e.Date).ThenBy(e => e.Title))
             yield return "To Do　" + (item.Date < date ? "期限切れ・" : "") + PriorityName(item.Priority) + "　" + item.Title;
@@ -682,6 +683,7 @@ internal sealed partial class Daybook : Window
     private void Navigate(int destination)
     {
         if (destination != page) scroll = null;
+        if (destination == SchedulePage && destination != page) scheduleJump = true;
         page = destination;
         Draw();
     }
@@ -707,6 +709,7 @@ internal sealed partial class Daybook : Window
         brand.Children.Add(name);
         sidebar.Children.Add(brand);
         AddNav("今日", "\uE823", 0);
+        AddNav("スケジュール", "\uE8BF", SchedulePage);
         AddNav("To Do", "\uE73A", 1);
         AddNav("カレンダー", "\uE787", 2);
         AddNav("Google 連携", "\uE895", 3);
@@ -731,6 +734,7 @@ internal sealed partial class Daybook : Window
         if (page == 1) DrawTasks();
         if (page == 2) DrawCalendar();
         if (page == 3) DrawGoogle();
+        if (page == SchedulePage) DrawSchedule();
         if (offset > 0) scroll.ScrollToVerticalOffset(offset);
     }
 
@@ -912,7 +916,9 @@ internal sealed partial class Daybook : Window
         var agenda = entries.Where(e => IsDay(e, selectedDay))
             .OrderBy(e => !e.IsEvent).ThenBy(e => e.Done).ThenByDescending(e => e.Priority).ThenBy(e => e.Time);
         var add = Button("＋  To Do", () => Edit(null, false, selectedDay));
-        AddSection(content, selectedDay.ToString("M月d日（ddd）", Ja), agenda, "この日の予定・To Do はありません。", add);
+        DateTime shown = selectedDay;
+        var open = Button("スケジュールで見る", () => ShowSchedule(shown));
+        AddSection(content, selectedDay.ToString("M月d日（ddd）", Ja), agenda, "この日の予定・To Do はありません。", add, open);
     }
 
     private UniformGrid WeekdayHeaders()
@@ -993,7 +999,7 @@ internal sealed partial class Daybook : Window
         return entry.Date.HasValue && entry.Date.Value.Date == date.Date;
     }
 
-    private void AddSection(Panel panel, string title, IEnumerable<Entry> items, string empty, Button action = null)
+    private void AddSection(Panel panel, string title, IEnumerable<Entry> items, string empty, Button action = null, Button second = null)
     {
         if (title != null)
         {
@@ -1002,6 +1008,12 @@ internal sealed partial class Daybook : Window
             {
                 DockPanel.SetDock(action, Dock.Right);
                 header.Children.Add(action);
+            }
+            if (second != null)
+            {
+                second.Margin = new Thickness(0, 0, 6, 0);
+                DockPanel.SetDock(second, Dock.Right);
+                header.Children.Add(second);
             }
             header.Children.Add(Label(title, 18, theme.Ink, FontWeights.SemiBold));
             panel.Children.Add(header);
@@ -1060,7 +1072,7 @@ internal sealed partial class Daybook : Window
         if (entry.Done) title.TextDecorations = TextDecorations.Strikethrough;
         words.Children.Add(title);
         string detail = entry.Date.HasValue ? entry.Date.Value.ToString("M月d日（ddd）", Ja) : "期限なし";
-        if (entry.IsEvent) detail += "  " + (string.IsNullOrEmpty(entry.Time) ? "終日" : entry.Time);
+        if (entry.IsEvent) detail += "  " + TimeRange(entry);
         bool overdue = !entry.IsEvent && !entry.Done && entry.Date < DateTime.Today;
         if (overdue) detail += "  ・期限切れ";
         words.Children.Add(Label(detail, 12, overdue ? theme.Warning : theme.Muted));
@@ -1093,7 +1105,7 @@ internal sealed partial class Daybook : Window
     private void Toggle(Entry entry)
     {
         var updated = new Entry { Id = entry.Id, Title = entry.Title, Notes = entry.Notes, Date = entry.Date,
-            Time = entry.Time, IsEvent = entry.IsEvent, Done = !entry.Done, Priority = entry.Priority };
+            Time = entry.Time, EndTime = entry.EndTime, IsEvent = entry.IsEvent, Done = !entry.Done, Priority = entry.Priority };
         Save(entries.Select(item => item.Id == entry.Id ? updated : item).ToList(), this);
     }
 
@@ -1118,7 +1130,7 @@ internal sealed partial class Daybook : Window
         return true;
     }
 
-    private void Edit(Entry existing, bool isEvent, DateTime? date)
+    private void Edit(Entry existing, bool isEvent, DateTime? date, string start = null, string end = null)
     {
         var dialog = new Window
         {
@@ -1134,11 +1146,12 @@ internal sealed partial class Daybook : Window
             if (index < 0) updated.Add(entry);
             else updated[index] = entry;
             if (Save(updated, dialog)) dialog.DialogResult = true;
-        });
+        }, start, end);
         dialog.ShowDialog();
     }
 
-    private StackPanel EditorContent(Window dialog, Entry existing, bool isEvent, DateTime? date, Action<Entry> accept)
+    private StackPanel EditorContent(Window dialog, Entry existing, bool isEvent, DateTime? date, Action<Entry> accept,
+        string start = null, string end = null)
     {
         var body = new StackPanel { Margin = new Thickness(23) };
         var heading = Label((isEvent ? "予定" : "To Do") + (existing == null ? "を追加" : "を編集"), 23, theme.Ink, FontWeights.SemiBold);
@@ -1146,10 +1159,26 @@ internal sealed partial class Daybook : Window
         body.Children.Add(heading);
         var title = Field(body, "タイトル", existing == null ? "" : existing.Title, 120);
         DateTime? chosenDate = isEvent ? date ?? DateTime.Today : date;
-        string chosenTime = existing == null ? "" : existing.Time ?? "";
+        string chosenTime = existing == null ? start ?? "" : existing.Time ?? "";
+        string chosenEnd = existing == null ? end ?? "" : existing.EndTime ?? "";
         Priority chosenPriority = existing == null ? Priority.Normal : existing.Priority;
         DatePickerField(body, chosenDate, !isEvent, value => chosenDate = value);
-        if (isEvent) TimePickerField(body, chosenTime, value => chosenTime = value);
+        if (isEvent)
+        {
+            var endPanel = new StackPanel();
+            TimePickerField(body, "開始時刻", "終日", chosenTime, value =>
+            {
+                chosenTime = value;
+                endPanel.Visibility = value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            }, () => DateTime.Today.AddHours(9));
+            body.Children.Add(endPanel);
+            TimePickerField(endPanel, "終了時刻（省略可）", "なし", chosenEnd, value => chosenEnd = value, () =>
+            {
+                int minutes;
+                return DateTime.Today.AddMinutes(TryMinutes(chosenTime, out minutes) ? Math.Min(minutes + 60, 23 * 60 + 59) : 10 * 60);
+            });
+            endPanel.Visibility = chosenTime.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
         else PriorityField(body, chosenPriority, value => chosenPriority = value);
         var notes = Field(body, "メモ（省略可）", existing == null ? "" : existing.Notes, 2000);
         notes.AcceptsReturn = true;
@@ -1184,10 +1213,19 @@ internal sealed partial class Daybook : Window
                 title.Focus();
                 return;
             }
+            string endValue = isEvent && chosenTime.Length > 0 ? chosenEnd : "";
+            int startMinutes, endMinutes;
+            if (endValue.Length > 0 && TryMinutes(chosenTime, out startMinutes) && TryMinutes(endValue, out endMinutes)
+                && endMinutes <= startMinutes)
+            {
+                error.Text = "終了時刻は、開始時刻より後にしてください。";
+                error.Visibility = Visibility.Visible;
+                return;
+            }
             accept(new Entry
             {
                 Id = existing == null ? Guid.NewGuid() : existing.Id, Title = title.Text.Trim(),
-                Date = chosenDate, Time = isEvent ? chosenTime : "", Notes = notes.Text.Trim(),
+                Date = chosenDate, Time = isEvent ? chosenTime : "", EndTime = endValue.Length > 0 ? endValue : null, Notes = notes.Text.Trim(),
                 IsEvent = isEvent, Done = existing != null && existing.Done,
                 Priority = isEvent ? Priority.Normal : chosenPriority
             });
@@ -1347,9 +1385,10 @@ internal sealed partial class Daybook : Window
         return focus ?? heading;
     }
 
-    private void TimePickerField(Panel panel, string time, Action<string> change)
+    private void TimePickerField(Panel panel, string caption, string emptyCaption, string time, Action<string> change,
+        Func<DateTime> suggested)
     {
-        AddFieldLabel(panel, "開始時刻");
+        AddFieldLabel(panel, caption);
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
         var options = new StackPanel { Width = 246, Margin = new Thickness(12) };
         var popup = new Popup();
@@ -1360,9 +1399,10 @@ internal sealed partial class Daybook : Window
         options.Children.Add(columns);
         DateTime lastTime;
         if (!DateTime.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out lastTime))
-            lastTime = DateTime.Today.AddHours(9);
+            lastTime = suggested();
         var anchor = Button(null, () =>
         {
+            if (time.Length == 0) lastTime = suggested();
             hours.SelectedIndex = lastTime.Hour;
             minutes.SelectedIndex = lastTime.Minute;
             popup.IsOpen = true;
@@ -1372,18 +1412,19 @@ internal sealed partial class Daybook : Window
         Action showValue = () =>
         {
             bool isAllDay = time.Length == 0;
-            SetPickerValue(anchor, "開始時刻", "\uE823", isAllDay ? "時刻を選択" : time);
+            SetPickerValue(anchor, caption, "\uE823", isAllDay ? "時刻を選択" : time);
             allDay.Background = isAllDay ? theme.Tint : theme.Card;
             allDay.BorderBrush = isAllDay ? theme.Accent : theme.Line;
-            System.Windows.Automation.AutomationProperties.SetName(allDay, isAllDay ? "終日（選択中）" : "終日");
+            System.Windows.Automation.AutomationProperties.SetName(allDay, caption + " " + emptyCaption + (isAllDay ? "（選択中）" : ""));
         };
-        allDay = Button("終日", () =>
+        allDay = Button(emptyCaption, () =>
         {
             time = "";
             change(time);
             showValue();
         }, card: true);
         allDay.Margin = new Thickness(7, 0, 0, 0);
+        allDay.MinWidth = 64;
         DockPanel.SetDock(allDay, Dock.Right);
         row.Children.Add(allDay);
         row.Children.Add(anchor);
