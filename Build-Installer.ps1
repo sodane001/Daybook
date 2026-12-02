@@ -1,4 +1,4 @@
-﻿param([string] $Version = '1.0.3')
+﻿param([string] $Version = '2.0.0')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -19,7 +19,7 @@ if ($Version -eq '1.0.0') {
     $replacementCeiling = '1.1.0'
     $replacementFlags = 512 # Include the ceiling in the replacement range.
 }
-# MSI needs three parts: 1.0.3 is the release called 1.03.
+# MSI needs three parts: 1.0.1 to 1.0.9 were the releases called 1.01 to 1.09.
 $displayVersion = if ($parts[0] -eq 1 -and $parts[1] -eq 0 -and $parts[2] -gt 0 -and $parts[2] -lt 10) { '1.0' + $parts[2] } else { $Version }
 $upgradeRows = @("$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYBOOK")
 if ([version] $Version -gt [version] '1.0.0' -and [version] $Version -lt [version] '1.1.0') {
