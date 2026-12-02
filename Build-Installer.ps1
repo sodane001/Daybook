@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.0.1')
+﻿param([string] $Version = '2.0.2')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -257,6 +257,7 @@ Registry|Root|Key|Name|Value|Component_
 s72|i2|l255|L255|L0|s72
 Registry|Registry
 InstallMarker|1|Software\Daybook\Installer|Installed|#1|DaybookFiles
+AutoStart|1|Software\Microsoft\Windows\CurrentVersion\Run|Daybook|"[#Daybook.exe]" --startup|DaybookFiles
 '@
 
         Add-Table 'Shortcut' @'

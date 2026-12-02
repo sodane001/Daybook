@@ -168,8 +168,9 @@ internal sealed partial class Daybook : Window
     private string loadError;
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        bool atStartup = args.Contains("--startup");
         using (var instance = new System.Threading.Mutex(false, @"Local\Daybook.ScheduleAndTodo"))
         {
             bool acquired;
@@ -177,6 +178,7 @@ internal sealed partial class Daybook : Window
             catch (System.Threading.AbandonedMutexException) { acquired = true; }
             if (!acquired)
             {
+                if (atStartup) return;
                 try
                 {
                     AllowSetForegroundWindow(-1); // Let the running Daybook come to the front.
@@ -193,7 +195,7 @@ internal sealed partial class Daybook : Window
                 var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Daybook", "entries.json");
                 var window = new Daybook(new EntryStore(path));
-                window.RunWithTray();
+                window.RunWithTray(atStartup);
             }
             finally { instance.ReleaseMutex(); }
         }
@@ -236,7 +238,7 @@ internal sealed partial class Daybook : Window
         RefreshTheme();
     }
 
-    private void RunWithTray()
+    private void RunWithTray(bool atStartup)
     {
         var app = new Application();
         app.SessionEnding += (sender, args) => closeAllowed = true; // Never hold up a Windows shutdown.
@@ -255,6 +257,14 @@ internal sealed partial class Daybook : Window
                 menu.Items.Add("今日のミニ表示", null, (sender, args) => ShowMini());
                 menu.Items.Add("Daybook を開く", null, (sender, args) => OpenFromTray());
                 menu.Items.Add(new Forms.ToolStripSeparator());
+                var autoStart = new Forms.ToolStripMenuItem("Windows の起動時に自動で起動");
+                autoStart.Click += (sender, args) =>
+                {
+                    try { SetAutoStart(!AutoStart); }
+                    catch (Exception error) { MessageBox.Show("自動起動の設定を変更できませんでした。\n" + error.Message, "Daybook"); }
+                };
+                menu.Opening += (sender, args) => autoStart.Checked = AutoStart;
+                menu.Items.Add(autoStart);
                 menu.Items.Add("終了", null, (sender, args) => Quit());
                 var waiting = System.Threading.ThreadPool.RegisterWaitForSingleObject(show,
                     (state, timedOut) => Dispatcher.BeginInvoke(new Action(OpenFromTray)), null, -1, false);
@@ -309,7 +319,20 @@ internal sealed partial class Daybook : Window
                 timer.Start();
                 stripTimer.Start();
                 tray.Visible = true;
-                app.Run(this);
+                // An update writes the startup entry again, so keep the choice to turn it off.
+                if (File.Exists(AutoStartOffPath))
+                    try { SetAutoStart(false); } catch (Exception) { }
+                if (atStartup)
+                {
+                    // Stay in the notification area until the window is asked for.
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    Closed += (sender, args) => app.Shutdown();
+                    new WindowInteropHelper(this).EnsureHandle();
+                    syncTimer.Start();
+                    Dispatcher.BeginInvoke(new Action(SyncLater));
+                    app.Run();
+                }
+                else app.Run(this);
                 waiting.Unregister(null);
                 tray.Visible = false;
             }
@@ -317,6 +340,41 @@ internal sealed partial class Daybook : Window
     }
 
     private const string ShowSignal = @"Local\Daybook.Show";
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private string AutoStartOffPath { get { return Path.Combine(store.FolderPath, "autostart-off.txt"); } }
+
+    private static bool AutoStart
+    {
+        get
+        {
+            using (var run = Registry.CurrentUser.OpenSubKey(RunKey))
+            using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey))
+            {
+                // Windows Settings and Task Manager turn an entry off with an odd first byte.
+                var state = approved == null ? null : approved.GetValue("Daybook") as byte[];
+                return run != null && run.GetValue("Daybook") != null && (state == null || state.Length == 0 || state[0] % 2 == 0);
+            }
+        }
+    }
+
+    private void SetAutoStart(bool on)
+    {
+        if (on)
+        {
+            using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
+                run.SetValue("Daybook", "\"" + typeof(Daybook).Assembly.Location + "\" --startup");
+            using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
+                if (approved != null) approved.DeleteValue("Daybook", false);
+            if (File.Exists(AutoStartOffPath)) File.Delete(AutoStartOffPath);
+            return;
+        }
+        Directory.CreateDirectory(store.FolderPath);
+        File.WriteAllText(AutoStartOffPath, "1");
+        using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true))
+            if (run != null) run.DeleteValue("Daybook", false);
+    }
+
     private Action hiddenInTray; // Set only while the notification icon is available.
     private bool quitting;
 
