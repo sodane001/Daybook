@@ -183,14 +183,16 @@ internal static class SyncTest
         var keep = E(d); var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
         Set(d, "page", 5); var t = Texts(d);
         Check(t.Contains("設定") && t.Contains("表示するとき") && t.Contains("全画面表示のとき") && t.Contains("閉じるボタン（×）"), "settings page");
-        Click(d, "表示するとき 常に表示"); Click(d, "全画面表示のとき 隠さない"); Click(d, "閉じるボタン（×） 終了する");
+        Click(d, "表示するとき 表示しない"); Click(d, "表示するとき 常に表示"); Click(d, "全画面表示のとき 隠さない"); Click(d, "閉じるボタン（×） 終了する");
         var saved = AppSettings.Load(folder);
         Check(saved.TaskbarMode == 1 && saved.KeepOnFullscreen && saved.QuitOnClose, "settings saved");
         t = Texts(d); Check(t.Count > 0 && Get(d, "settings") == null ? false : ((AppSettings)Get(d, "settings")).TaskbarMode == 1, "settings applied");
         Click(d, "表示するとき 最小化したとき"); Click(d, "全画面表示のとき 隠す"); Click(d, "閉じるボタン（×） 通知領域に残す");
         saved = AppSettings.Load(folder); Check(saved.TaskbarMode == 0 && !saved.KeepOnFullscreen && !saved.QuitOnClose, "settings back to default");
-        File.WriteAllText(AppSettings.PathIn(folder), "{broken"); Check(AppSettings.Load(folder).TaskbarMode == 0, "broken settings file: defaults");
-        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":9}"); Check(AppSettings.Load(folder).TaskbarMode == 0, "unknown setting value: defaults");
+        Check(new AppSettings().TaskbarMode == AppSettings.TaskbarAlways, "default: always shown");
+        File.WriteAllText(AppSettings.PathIn(folder), "{broken"); Check(AppSettings.Load(folder).TaskbarMode == AppSettings.TaskbarAlways, "broken settings file: defaults");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":9}"); Check(AppSettings.Load(folder).TaskbarMode == AppSettings.TaskbarAlways, "unknown setting value: defaults");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":0}"); Check(AppSettings.Load(folder).TaskbarMode == AppSettings.TaskbarWhenMinimized, "saved choice is kept");
         File.Delete(AppSettings.PathIn(folder));
         // Today page: short look at the schedule.
         Func<string, int, int, Entry> at = (n, s, e) => new Entry { Id = Guid.NewGuid(), Title = n, Date = DateTime.Today, IsEvent = true, Time = DateTime.Today.AddMinutes(s).ToString("HH:mm"), EndTime = DateTime.Today.AddMinutes(e).ToString("HH:mm") };

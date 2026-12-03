@@ -444,6 +444,14 @@ internal sealed partial class Daybook : Window
     }
 
     private Window mini;
+
+    /// <summary>With the strip always shown, closing only folds the list away.</summary>
+    private void CloseMiniOrList()
+    {
+        if (mini == null) return;
+        if (settings.TaskbarMode == AppSettings.TaskbarAlways) { if (miniPopup != null) miniPopup.IsOpen = false; }
+        else mini.Close();
+    }
     private int miniIndex;
     private Popup miniPopup;
     private TextBlock miniSummary;
@@ -480,7 +488,7 @@ internal sealed partial class Daybook : Window
             miniSummary = null;
             mini = null;
         };
-        mini.PreviewKeyDown += (sender, args) => { if (args.Key == Key.Escape) mini.Close(); };
+        mini.PreviewKeyDown += (sender, args) => { if (args.Key == Key.Escape) CloseMiniOrList(); };
         DrawMini();
         mini.Show();
         PositionMini();
@@ -618,8 +626,8 @@ internal sealed partial class Daybook : Window
     {
         var body = new StackPanel { Width = 300, Margin = new Thickness(13) };
         var heading = new DockPanel();
-        var close = Button("×", () => mini.Close());
-        close.ToolTip = "ミニ表示を閉じる";
+        var close = Button("×", CloseMiniOrList);
+        close.ToolTip = settings.TaskbarMode == AppSettings.TaskbarAlways ? "一覧を閉じる" : "ミニ表示を閉じる";
         DockPanel.SetDock(close, Dock.Right);
         heading.Children.Add(close);
         heading.Children.Add(Label(DateTime.Today.ToString("M月d日（ddd）", Ja), 18, theme.Ink, FontWeights.SemiBold));
@@ -672,7 +680,8 @@ internal sealed partial class Daybook : Window
         }
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        if (mini != null) mini.Close();
+        if (mini != null && settings.TaskbarMode != AppSettings.TaskbarAlways) mini.Close();
+        else if (miniPopup != null) miniPopup.IsOpen = false;
         Activate();
     }
 

@@ -8,7 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 
-/// <summary>Settings of this computer. They are not synced, and every default is false or 0.</summary>
+/// <summary>Settings of this computer. They are not synced. Without a settings file the strip is always shown (2.2.1).</summary>
 [DataContract]
 internal sealed class AppSettings
 {
@@ -16,6 +16,9 @@ internal sealed class AppSettings
     [DataMember] public int TaskbarMode;
     [DataMember] public bool KeepOnFullscreen;
     [DataMember] public bool QuitOnClose;
+
+    // Not used when a saved file is read, so a saved choice is kept.
+    public AppSettings() { TaskbarMode = TaskbarAlways; }
 
     public static string PathIn(string folder) { return Path.Combine(folder, "settings.json"); }
 
