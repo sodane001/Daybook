@@ -1,6 +1,6 @@
-param(
+﻿param(
     [string] $OutputPath = (Join-Path $PSScriptRoot 'Daybook.exe'),
-    [version] $Version = '2.2.1'
+    [version] $Version = '2.2.2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +19,7 @@ $arguments = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', ('/
 $icon = Join-Path $PSScriptRoot 'Daybook.ico'
 $arguments += ('/win32icon:' + $icon), ('/resource:' + $icon + ',Daybook.ico')
 $arguments += $references | ForEach-Object { '/reference:' + $_ }
-$arguments += 'Daybook.cs', 'GoogleSync.cs', 'GoogleView.cs', 'ScheduleView.cs', 'SettingsView.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$arguments += 'Daybook.cs', 'GoogleSync.cs', 'GoogleView.cs', 'ScheduleView.cs', 'SettingsView.cs', 'SetupGuide.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 # The OAuth client of the Google sync. Without it the app builds, but the sync cannot be connected.
 $googleClient = Join-Path $PSScriptRoot 'google-client.json'
 if (Test-Path -LiteralPath $googleClient) { $arguments += ('/resource:' + $googleClient + ',google-client.json') }

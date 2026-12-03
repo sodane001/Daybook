@@ -152,6 +152,44 @@ internal sealed class Theme
     }
 }
 
+/// <summary>
+/// Colours for the strip on the taskbar. The taskbar follows the Windows mode (SystemUsesLightTheme),
+/// which can differ from the app mode the windows follow.
+/// </summary>
+internal sealed class TaskbarColors
+{
+    public Brush Ink, Muted, Accent, Hover, Pressed, Frame, Rest;
+    public bool Dark;
+
+    public static TaskbarColors Current(Theme theme)
+    {
+        var colors = new TaskbarColors();
+        colors.Dark = Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "SystemUsesLightTheme", 0), 0);
+        if (theme.HighContrast)
+        {
+            colors.Ink = colors.Muted = colors.Frame = SystemColors.WindowTextBrush;
+            colors.Accent = SystemColors.HighlightBrush;
+            colors.Rest = SystemColors.WindowBrush;
+            colors.Hover = colors.Pressed = SystemColors.HighlightBrush;
+            return colors;
+        }
+        bool dark = colors.Dark;
+        colors.Ink = Theme.Paint(dark ? "#FFFFFF" : "#1B1B1B");
+        colors.Muted = Theme.Paint(dark ? "#C8C8C8" : "#5D5D5D");
+        var accent = SystemParameters.WindowGlassColor;
+        if (accent.A == 0 || (accent.R == accent.G && accent.G == accent.B)) accent = Color.FromRgb(41, 105, 205);
+        double amount = dark ? 0.55 : 0.33;
+        var toward = dark ? Colors.White : Colors.Black;
+        colors.Accent = new SolidColorBrush(Color.FromRgb((byte)(accent.R + (toward.R - accent.R) * amount),
+            (byte)(accent.G + (toward.G - accent.G) * amount), (byte)(accent.B + (toward.B - accent.B) * amount)));
+        colors.Hover = new SolidColorBrush(dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x12, 0, 0, 0));
+        colors.Pressed = new SolidColorBrush(dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0B, 0, 0, 0));
+        colors.Frame = colors.Rest = Brushes.Transparent;
+        return colors;
+    }
+}
+
 internal sealed partial class Daybook : Window
 {
     private static readonly CultureInfo Ja = CultureInfo.GetCultureInfo("ja-JP");
@@ -328,6 +366,7 @@ internal sealed partial class Daybook : Window
                 stripTimer.Start();
                 if (settings.TaskbarMode == AppSettings.TaskbarAlways) Dispatcher.BeginInvoke(new Action(ApplyTaskbarMode));
                 tray.Visible = true;
+                OfferSetupGuide();
                 // An update writes the startup entry again, so keep the choice to turn it off.
                 if (File.Exists(AutoStartOffPath))
                     try { SetAutoStart(false); } catch (Exception) { }
@@ -540,10 +579,10 @@ internal sealed partial class Daybook : Window
             right = tray.Left - 4;
         bool vertical = bounds.Bottom - bounds.Top > bounds.Right - bounds.Left;
         int width = vertical ? bounds.Right - bounds.Left : Math.Min((int)(250 * scale.M11), Math.Max(1, right - left));
-        int height = Math.Min((int)(32 * scale.M22), bounds.Bottom - bounds.Top);
+        // Fill the taskbar from top to bottom, so no gap shows above or below the strip (2.2.2).
+        int height = vertical ? Math.Min((int)(48 * scale.M22), bounds.Bottom - bounds.Top) : bounds.Bottom - bounds.Top;
         int x = vertical ? bounds.Left : miniOnLeft ? left : right - width;
-        int y = vertical ? (miniOnLeft ? bounds.Top + 48 : bounds.Bottom - height - 150)
-            : bounds.Top + (bounds.Bottom - bounds.Top - height) / 2;
+        int y = vertical ? (miniOnLeft ? bounds.Top + 48 : bounds.Bottom - height - 150) : bounds.Top;
         BarRect current;
         if (GetWindowRect(handle, out current) && current.Left == x && current.Top == y &&
             current.Right == x + width && current.Bottom == y + height)
@@ -583,16 +622,17 @@ internal sealed partial class Daybook : Window
         var lines = MiniLines(DateTime.Today).ToList();
         if (miniPopup != null) miniPopup.IsOpen = false;
         miniIndex = lines.Count == 0 ? 0 : miniIndex % lines.Count;
-        miniSummary = Label(lines.Count == 0 ? "予定・To Do なし" : lines[miniIndex], 13, theme.Ink);
+        var bar = TaskbarColors.Current(theme);
+        miniSummary = Label(lines.Count == 0 ? "予定・To Do なし" : lines[miniIndex], 13, bar.Ink);
         miniSummary.TextTrimming = TextTrimming.CharacterEllipsis;
         var strip = new DockPanel();
         var mark = BrandMark(22, 12);
         mark.Margin = new Thickness(0, 0, 7, 0);
         strip.Children.Add(mark);
-        var today = Label("今日", 12, theme.Accent, FontWeights.SemiBold);
+        var today = Label("今日", 12, bar.Accent, FontWeights.SemiBold);
         today.Margin = new Thickness(0, 0, 7, 0);
         strip.Children.Add(today);
-        var expand = Glyph("\uE70E", theme.Muted, 10);
+        var expand = Glyph("\uE70E", bar.Muted, 10);
         expand.Margin = new Thickness(4, 0, 0, 0);
         DockPanel.SetDock(expand, Dock.Right);
         strip.Children.Add(expand);
@@ -605,15 +645,46 @@ internal sealed partial class Daybook : Window
             miniPopup.IsOpen = true;
             miniPopup.Child.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         };
-        var button = Button(strip, open, card: true);
-        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        button.MinHeight = 0;
-        button.Padding = new Thickness(5, 1, 7, 1);
+        var button = StripButton(strip, open, bar);
         button.ToolTip = "今日の一覧と表示位置";
         button.MouseRightButtonUp += (sender, args) => { args.Handled = true; open(); };
         miniPopup.PlacementTarget = button;
         mini.Background = Brushes.Transparent;
         mini.Content = button;
+    }
+
+    /// <summary>
+    /// The strip fills the taskbar from top to bottom and has no frame of its own, so it looks like part of the taskbar.
+    /// It shows no highlight or frame, even when pointed at.
+    /// </summary>
+    private Button StripButton(UIElement content, Action action, TaskbarColors bar)
+    {
+        var button = new Button
+        {
+            Content = content, Foreground = bar.Ink, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+            Padding = new Thickness(6, 0, 8, 0), FontSize = 13, MinHeight = 0, Focusable = true,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        // Almost transparent, so the whole height takes clicks while the taskbar shows through.
+        var area = new FrameworkElementFactory(typeof(Grid));
+        area.SetValue(Panel.BackgroundProperty, new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)));
+        var frame = new FrameworkElementFactory(typeof(Border), "Frame");
+        frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        frame.SetValue(Border.MarginProperty, new Thickness(0, 4, 0, 4));
+        frame.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        frame.SetValue(Border.BorderBrushProperty, bar.Frame);
+        frame.SetValue(Border.BackgroundProperty, bar.Rest);
+        area.AppendChild(frame);
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
+        area.AppendChild(presenter);
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = area };
+        // No highlight or frame when pointed at (2.2.2): the strip stays flat on the taskbar.
+        button.Template = template;
+        button.Click += (sender, args) => action();
+        return button;
     }
 
     private Border BrandMark(int size, int glyphSize)
@@ -719,6 +790,7 @@ internal sealed partial class Daybook : Window
 
     private void Draw()
     {
+        if (guide != null) { DrawGuide(); return; }
         double offset = scroll == null ? 0 : scroll.VerticalOffset;
         shell = new Grid { Background = theme.Canvas };
         shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
@@ -1203,17 +1275,42 @@ internal sealed partial class Daybook : Window
         DatePickerField(body, chosenDate, !isEvent, value => chosenDate = value);
         if (isEvent)
         {
+            // The end can be set as a time or as a length; each follows the other (2.2.2).
             var endPanel = new StackPanel();
+            int? chosenDuration = DurationOf(chosenTime, chosenEnd);
+            Action<string> showEnd = null;
+            Action<int?> showDuration = null;
             TimePickerField(body, "開始時刻", "終日", chosenTime, value =>
             {
                 chosenTime = value;
                 endPanel.Visibility = value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                if (value.Length == 0) return;
+                // A new start keeps the length, so the end moves with it.
+                if (chosenDuration.HasValue)
+                {
+                    chosenEnd = EndAfter(value, chosenDuration.Value);
+                    showEnd(chosenEnd);
+                }
+                chosenDuration = DurationOf(value, chosenEnd);
+                showDuration(chosenDuration);
             }, () => DateTime.Today.AddHours(9));
             body.Children.Add(endPanel);
-            TimePickerField(endPanel, "終了時刻（省略可）", "なし", chosenEnd, value => chosenEnd = value, () =>
+            showEnd = TimePickerField(endPanel, "終了時刻（省略可）", "なし", chosenEnd, value =>
+            {
+                chosenEnd = value;
+                chosenDuration = DurationOf(chosenTime, value);
+                showDuration(chosenDuration);
+            }, () =>
             {
                 int minutes;
                 return DateTime.Today.AddMinutes(TryMinutes(chosenTime, out minutes) ? Math.Min(minutes + 60, 23 * 60 + 59) : 10 * 60);
+            });
+            showDuration = DurationPickerField(endPanel, chosenDuration, value =>
+            {
+                chosenEnd = value.HasValue ? EndAfter(chosenTime, value.Value) : "";
+                showEnd(chosenEnd);
+                chosenDuration = DurationOf(chosenTime, chosenEnd);
+                showDuration(chosenDuration);
             });
             endPanel.Visibility = chosenTime.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             ChoiceField(body, "スケジュール", new[] { "スケジュールにも入れる", "カレンダーだけ" }, calendarOnly ? 1 : 0,
@@ -1454,7 +1551,8 @@ internal sealed partial class Daybook : Window
         return focus ?? heading;
     }
 
-    private void TimePickerField(Panel panel, string caption, string emptyCaption, string time, Action<string> change,
+    /// <summary>Adds a time field. The returned action shows another value without reporting it as a change.</summary>
+    private Action<string> TimePickerField(Panel panel, string caption, string emptyCaption, string time, Action<string> change,
         Func<DateTime> suggested)
     {
         AddFieldLabel(panel, caption);
@@ -1547,9 +1645,132 @@ internal sealed partial class Daybook : Window
             args.Handled = true;
             choose();
         };
+        return value =>
+        {
+            time = value ?? "";
+            DateTime parsed;
+            if (DateTime.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsed)) lastTime = parsed;
+            showValue();
+        };
+    }
+
+    internal const int MaxDuration = 23 * 60 + 55;
+
+    /// <summary>Text for a length of time, such as 「1時間30分」.</summary>
+    internal static string DurationText(int minutes)
+    {
+        if (minutes < 60) return minutes + "分";
+        return minutes / 60 + "時間" + (minutes % 60 > 0 ? minutes % 60 + "分" : "");
+    }
+
+    /// <summary>
+    /// Adds a field for how long an event lasts (2.2.2). Null means no end time.
+    /// The returned action shows another value without reporting it as a change.
+    /// </summary>
+    private Action<int?> DurationPickerField(Panel panel, int? duration, Action<int?> change)
+    {
+        const string caption = "所要時間";
+        AddFieldLabel(panel, caption);
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+        var options = new StackPanel { Width = 246, Margin = new Thickness(12) };
+        var popup = new Popup();
+        var columns = new UniformGrid { Columns = 2 };
+        var itemStyle = TimeOptionStyle();
+        var hours = TimeOptions(columns, "時間", Enumerable.Range(0, 24).Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray(), itemStyle);
+        var minutes = TimeOptions(columns, "分", Enumerable.Range(0, 12).Select(value => (value * 5).ToString("00", CultureInfo.InvariantCulture)).ToArray(), itemStyle);
+        options.Children.Add(columns);
+        Button none = null;
+        var anchor = Button(null, () =>
+        {
+            int shown = duration ?? 60;
+            hours.SelectedIndex = shown / 60;
+            minutes.SelectedIndex = shown % 60 / 5;
+            popup.IsOpen = true;
+        }, card: true);
+        anchor.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        Action showValue = () =>
+        {
+            SetPickerValue(anchor, caption, "", duration.HasValue ? DurationText(duration.Value) : "時間を選択");
+            none.Background = duration.HasValue ? theme.Card : theme.Tint;
+            none.BorderBrush = duration.HasValue ? theme.Line : theme.Accent;
+            System.Windows.Automation.AutomationProperties.SetName(none, caption + " なし" + (duration.HasValue ? "" : "（選択中）"));
+        };
+        none = Button("なし", () =>
+        {
+            duration = null;
+            change(null);
+            showValue();
+        }, card: true);
+        none.Margin = new Thickness(7, 0, 0, 0);
+        none.MinWidth = 64;
+        DockPanel.SetDock(none, Dock.Right);
+        row.Children.Add(none);
+        row.Children.Add(anchor);
+        panel.Children.Add(row);
+        showValue();
+        Action<int> pick = value =>
+        {
+            duration = value;
+            change(value);
+            showValue();
+            ClosePicker(popup, anchor);
+        };
+        var shortcuts = new UniformGrid { Columns = 4, Margin = new Thickness(0, 7, 0, 0) };
+        foreach (int length in new[] { 15, 30, 60, 90 })
+        {
+            var shortcut = Button(DurationText(length), () => pick(length));
+            shortcut.Padding = new Thickness(2, 5, 2, 5);
+            shortcut.Margin = new Thickness(2, 0, 2, 0);
+            System.Windows.Automation.AutomationProperties.SetName(shortcut, caption + " " + DurationText(length));
+            shortcuts.Children.Add(shortcut);
+        }
+        options.Children.Add(shortcuts);
+        var footer = new DockPanel { LastChildFill = false, Margin = new Thickness(3, 8, 3, 0) };
+        Action choose = () =>
+        {
+            if (hours.SelectedIndex < 0 || minutes.SelectedIndex < 0) return;
+            int value = hours.SelectedIndex * 60 + minutes.SelectedIndex * 5;
+            if (value == 0) return; // An event needs some length.
+            pick(value);
+        };
+        var apply = Button("決定", choose, primary: true);
+        DockPanel.SetDock(apply, Dock.Right);
+        footer.Children.Add(apply);
+        var cancel = Button("キャンセル", () => ClosePicker(popup, anchor));
+        cancel.Margin = new Thickness(0, 0, 5, 0);
+        DockPanel.SetDock(cancel, Dock.Right);
+        footer.Children.Add(cancel);
+        options.Children.Add(footer);
+        ConfigurePicker(panel, popup, anchor, options);
+        popup.Opened += (sender, args) =>
+        {
+            options.UpdateLayout();
+            hours.ScrollIntoView(hours.SelectedItem);
+            minutes.ScrollIntoView(minutes.SelectedItem);
+            options.UpdateLayout();
+            var selectedHour = hours.ItemContainerGenerator.ContainerFromIndex(hours.SelectedIndex) as ListBoxItem;
+            if (selectedHour != null) selectedHour.Focus();
+            else hours.Focus();
+        };
+        options.PreviewKeyDown += (sender, args) =>
+        {
+            if (args.Key != Key.Enter || !(args.OriginalSource is ListBox || args.OriginalSource is ListBoxItem)) return;
+            args.Handled = true;
+            choose();
+        };
+        return value =>
+        {
+            duration = value;
+            showValue();
+        };
     }
 
     private ListBox TimeOptions(Panel columns, string caption, int count, Style itemStyle)
+    {
+        return TimeOptions(columns, caption, Enumerable.Range(0, count).Select(value => value.ToString("00", CultureInfo.InvariantCulture)).ToArray(), itemStyle);
+    }
+
+    private ListBox TimeOptions(Panel columns, string caption, string[] items, Style itemStyle)
     {
         var column = new StackPanel { Margin = new Thickness(3, 0, 3, 0) };
         var label = AddFieldLabel(column, caption);
@@ -1558,7 +1779,7 @@ internal sealed partial class Daybook : Window
         {
             Height = 196, Background = theme.Canvas, Foreground = theme.Ink, BorderBrush = theme.Line,
             FontSize = 14, ItemContainerStyle = itemStyle,
-            ItemsSource = Enumerable.Range(0, count).Select(value => value.ToString("00", CultureInfo.InvariantCulture)).ToArray()
+            ItemsSource = items
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         VirtualizingPanel.SetIsVirtualizing(list, false);

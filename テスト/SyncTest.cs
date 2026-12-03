@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -217,7 +217,89 @@ internal static class SyncTest
         Check(SyncMerge.Detect(new[] { new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = old } }, new List<Entry> { hidden })[hidden.Id].Stamp > 7, "calendar only change is detected");
         Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
     }
-    static void Links(Daybook d, string state)
+    static List<System.Windows.Controls.Button> Buttons(Window w)
+    {
+        var list = new List<System.Windows.Controls.Button>(); Action<DependencyObject> walk = null;
+        walk = x => { var b = x as System.Windows.Controls.Button; if (b != null) list.Add(b); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk((DependencyObject)w.Content); return list;
+    }
+    static List<string> WinTexts(Window w)
+    {
+        var list = new List<string>(); Action<DependencyObject> walk = null;
+        walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) list.Add(l.Text); var c = x as System.Windows.Controls.ContentControl; if (c != null && c.Content is string) list.Add((string)c.Content); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk((DependencyObject)w.Content); return list;
+    }
+    static void Press(Window w, string name)
+    {
+        var b = Buttons(w).FirstOrDefault(x => System.Windows.Automation.AutomationProperties.GetName(x) == name || (x.Content as string) == name);
+        if (b == null) throw new Exception("no button " + name);
+        b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
+    static void GuideShot(Window w, string file)
+    {
+        var v = (FrameworkElement)w.Content; v.Measure(new Size(1000, 760)); v.Arrange(new Rect(0, 0, 1000, 760)); v.UpdateLayout();
+        var r = new RenderTargetBitmap(1000, 760, 96, 96, PixelFormats.Pbgra32); r.Render(v);
+        var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(file)) p.Save(s);
+    }
+    static void Guide(Daybook d, string shots)
+    {
+        var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        var keepSettings = Get(d, "settings"); var keepLeft = Get(d, "miniOnLeft");
+        if (File.Exists(AppSettings.PathIn(folder))) File.Delete(AppSettings.PathIn(folder));
+        Set(d, "settings", new AppSettings());
+        d.StartGuide(); var t = WinTexts(d);
+        Check(t.Contains("Daybook へようこそ") && t.Contains("1 / 4") && t.Contains("スキップ") && !t.Contains("戻る") && !t.Contains("Google 連携") , "guide: welcome page fills the window");
+        GuideShot(d, shots + "\\guide-1.png");
+        Press(d, "設定を始める"); t = WinTexts(d);
+        Check(t.Contains("タスクバーの表示") && t.Contains("2 / 4") && t.Contains("いつも表示します。") && t.Contains("戻る"), "guide: taskbar page, always by default");
+        GuideShot(d, shots + "\\guide-2.png");
+        Press(d, "表示するとき 表示しない"); t = WinTexts(d); Check(t.Contains("タスクバーには表示しません。"), "guide: preview follows the choice");
+        Press(d, "表示するとき 最小化したとき"); Press(d, "表示する位置 左側"); Press(d, "全画面表示のとき 隠さない");
+        Check(!File.Exists(AppSettings.PathIn(folder)) && !(bool)Get(d, "miniOnLeft"), "guide: nothing saved before finishing");
+        typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null); t = WinTexts(d); Check(t.Contains("2 / 4"), "guide: stays on redraw");
+        Press(d, "次へ"); t = WinTexts(d);
+        Check(t.Contains("起動と終了") && t.Contains("3 / 4"), "guide: start and close page");
+        Press(d, "閉じるボタン（×） 終了する");
+        Press(d, "戻る"); t = WinTexts(d); Check(t.Contains("2 / 4") && t.Contains("Daybook を最小化している間だけ表示します。"), "guide: back keeps choices");
+        Press(d, "次へ"); Press(d, "次へ"); t = WinTexts(d);
+        Check(t.Contains("準備ができました") && t.Contains("最小化したとき・左側") && t.Contains("隠さない") && t.Contains("終了する") && !t.Contains("スキップ"), "guide: summary");
+        GuideShot(d, shots + "\\guide-4.png");
+        Press(d, "始める");
+        var saved = AppSettings.Load(folder);
+        Check(File.Exists(AppSettings.PathIn(folder)) && saved.TaskbarMode == 0 && saved.KeepOnFullscreen && saved.QuitOnClose && (bool)Get(d, "miniOnLeft"), "guide: choices saved on finish");
+        t = WinTexts(d); Check(Get(d, "guide") == null && t.Contains("Google 連携") && ((AppSettings)Get(d, "settings")).QuitOnClose, "guide: pages come back, settings applied");
+        // Skipping keeps the defaults and is not asked again.
+        File.Delete(AppSettings.PathIn(folder)); Set(d, "settings", new AppSettings());
+        d.StartGuide(); Press(d, "設定を始める"); Press(d, "表示するとき 表示しない"); Press(d, "スキップ");
+        saved = AppSettings.Load(folder);
+        Check(File.Exists(AppSettings.PathIn(folder)) && saved.TaskbarMode == AppSettings.TaskbarAlways && !saved.QuitOnClose && Get(d, "guide") == null, "guide: skip keeps defaults and writes the file");
+        var bar = TaskbarColors.Current((Theme)Get(d, "theme")); Check(bar.Ink != null && bar.Rest != null, "taskbar colours");
+        File.Delete(AppSettings.PathIn(folder)); Set(d, "settings", keepSettings); Set(d, "miniOnLeft", keepLeft);
+        var side = (string)typeof(EntryStore).GetProperty("MiniSidePath", Any).GetValue(Get(d, "store")); if (File.Exists(side)) File.Delete(side);
+        Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+    }
+    static string shotDir;
+    static void EditorShot(Window w) { var v = (FrameworkElement)w.Content; var r = new RenderTargetBitmap((int)v.ActualWidth + 46, (int)v.ActualHeight + 46, 96, 96, PixelFormats.Pbgra32); r.Render(v); var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(shotDir + "\\editor.png")) p.Save(s); }
+    static void Durations(Daybook d)
+    {
+        Check(Daybook.DurationOf("10:00", "11:30") == 90 && Daybook.DurationOf("10:00", "") == null && Daybook.DurationOf("10:00", "09:00") == null, "duration from times");
+        Check(Daybook.EndAfter("10:00", 45) == "10:45" && Daybook.EndAfter("23:30", 60) == "23:59" && Daybook.EndAfter("", 30) == "", "end from duration");
+        Check(Daybook.DurationText(45) == "45分" && Daybook.DurationText(90) == "1時間30分" && Daybook.DurationText(120) == "2時間", "duration text");
+        // The editor: end and length follow each other.
+        var ev = new Entry { Id = Guid.NewGuid(), Title = "dur", Date = DateTime.Today, IsEvent = true, Time = "10:00", EndTime = "11:00" };
+        var w = new Window(); Entry got = null;
+        w.Content = typeof(Daybook).GetMethod("EditorContent", Any).Invoke(d, new object[] { w, ev, true, DateTime.Today, (Action<Entry>)(x => got = x), null, null });
+        w.Background = Brushes.Black; w.Width = 444; w.SizeToContent = SizeToContent.Height; w.Show(); EditorShot(w); var t = WinTexts(w); Check(t.Contains("所要時間") && t.Contains("1時間") && t.Contains("11:00"), "editor shows end and duration");
+        Press(w, "所要時間 30分"); t = WinTexts(w); Check(t.Contains("10:30") && t.Contains("30分"), "duration sets the end");
+        Press(w, "保存"); Check(got != null && got.EndTime == "10:30", "saved end from duration");
+        Press(w, "所要時間 なし"); got = null; Press(w, "保存"); Check(got != null && got.EndTime == null, "no duration: no end");
+        // Drag: top, bottom, move; rounded to 5 minutes, kept within the day.
+        Func<Tuple<int, int>, string> s = x => x.Item1 + "-" + x.Item2;
+        Check(s(Daybook.DragTimes(2, 600, 660, 31)) == "630-660" && s(Daybook.DragTimes(2, 600, 660, 200)) == "655-660" && s(Daybook.DragTimes(2, 30, 60, -100)) == "0-60", "drag top edge");
+        Check(s(Daybook.DragTimes(3, 600, 660, 14)) == "600-675" && s(Daybook.DragTimes(3, 600, 660, -200)) == "600-605" && s(Daybook.DragTimes(3, 1400, 1430, 100)) == "1400-1439", "drag bottom edge");
+        Check(s(Daybook.DragTimes(4, 600, 660, 62)) == "660-720" && s(Daybook.DragTimes(4, 600, 660, -1000)) == "0-60" && s(Daybook.DragTimes(4, 600, 660, 2000)) == "1379-1439", "move keeps the length");
+        w.Close();
+    }    static void Links(Daybook d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
         Set(d, "page", 3); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
@@ -300,6 +382,8 @@ internal static class SyncTest
         Today(a);
         Schedule(a);
         Settings(a);
+        Guide(a, args[0]);
+        shotDir = args[0]; Durations(a);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");
