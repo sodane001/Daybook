@@ -221,12 +221,12 @@ internal sealed partial class Daybook : Window
                 if (atStartup) return;
                 try
                 {
-                    AllowSetForegroundWindow(-1); // Let the running Daybook come to the front.
+                    AllowSetForegroundWindow(-1); // Let the running Dayledge come to the front.
                     using (var show = System.Threading.EventWaitHandle.OpenExisting(ShowSignal)) show.Set();
                 }
                 catch (System.Threading.WaitHandleCannotBeOpenedException)
                 {
-                    MessageBox.Show("Daybook はすでに起動しています。", "Daybook");
+                    MessageBox.Show("Dayledge はすでに起動しています。", "Dayledge");
                 }
                 return;
             }
@@ -254,7 +254,7 @@ internal sealed partial class Daybook : Window
             entries = new List<Entry>();
             loadError = error.Message;
         }
-        Title = "Daybook";
+        Title = "Dayledge";
         using (var icon = typeof(Daybook).Assembly.GetManifestResourceStream("Daybook.ico"))
         {
             if (icon != null)
@@ -294,16 +294,16 @@ internal sealed partial class Daybook : Window
             using (var quit = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, QuitSignal))
             using (var icon = new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize))
             using (var menu = new Forms.ContextMenuStrip())
-            using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Daybook", ContextMenuStrip = menu })
+            using (var tray = new Forms.NotifyIcon { Icon = icon, Text = "Dayledge", ContextMenuStrip = menu })
             {
                 menu.Items.Add("今日のミニ表示", null, (sender, args) => ShowMini());
-                menu.Items.Add("Daybook を開く", null, (sender, args) => OpenFromTray());
+                menu.Items.Add("Dayledge を開く", null, (sender, args) => OpenFromTray());
                 menu.Items.Add(new Forms.ToolStripSeparator());
                 var autoStart = new Forms.ToolStripMenuItem("Windows の起動時に自動で起動");
                 autoStart.Click += (sender, args) =>
                 {
                     try { SetAutoStart(!AutoStart); }
-                    catch (Exception error) { MessageBox.Show("自動起動の設定を変更できませんでした。\n" + error.Message, "Daybook"); }
+                    catch (Exception error) { MessageBox.Show("自動起動の設定を変更できませんでした。\n" + error.Message, "Dayledge"); }
                 };
                 menu.Opening += (sender, args) => autoStart.Checked = AutoStart;
                 menu.Items.Add(autoStart);
@@ -330,7 +330,7 @@ internal sealed partial class Daybook : Window
                     if (lastSummary == summary && lastDate == date) return;
                     lastSummary = summary;
                     lastDate = date;
-                    tray.Text = "Daybook\n" + (summary.Length > 54 ? summary.Substring(0, 53) + "…" : summary);
+                    tray.Text = "Dayledge\n" + (summary.Length > 54 ? summary.Substring(0, 53) + "…" : summary);
                     TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo { Description = summary };
                     if (mini != null) DrawMini();
                 };
@@ -402,8 +402,8 @@ internal sealed partial class Daybook : Window
             using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey))
             {
                 // Windows Settings and Task Manager turn an entry off with an odd first byte.
-                var state = approved == null ? null : approved.GetValue("Daybook") as byte[];
-                return run != null && run.GetValue("Daybook") != null && (state == null || state.Length == 0 || state[0] % 2 == 0);
+                var state = approved == null ? null : approved.GetValue("Dayledge") as byte[];
+                return run != null && run.GetValue("Dayledge") != null && (state == null || state.Length == 0 || state[0] % 2 == 0);
             }
         }
     }
@@ -413,17 +413,27 @@ internal sealed partial class Daybook : Window
         if (on)
         {
             using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
-                run.SetValue("Daybook", "\"" + typeof(Daybook).Assembly.Location + "\" --startup");
+            {
+                run.SetValue("Dayledge", "\"" + typeof(Daybook).Assembly.Location + "\" --startup");
+                run.DeleteValue(LegacyRunName, false);
+            }
             using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
-                if (approved != null) approved.DeleteValue("Daybook", false);
+                if (approved != null) approved.DeleteValue("Dayledge", false);
             if (File.Exists(AutoStartOffPath)) File.Delete(AutoStartOffPath);
             return;
         }
         Directory.CreateDirectory(store.FolderPath);
         File.WriteAllText(AutoStartOffPath, "1");
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true))
-            if (run != null) run.DeleteValue("Daybook", false);
+            if (run != null)
+            {
+                run.DeleteValue("Dayledge", false);
+                run.DeleteValue(LegacyRunName, false);
+            }
     }
+
+    // Before 2.2.3 the app was called Daybook and started with this entry; it is removed when the choice is changed.
+    private const string LegacyRunName = "Daybook";
 
     private Action hiddenInTray; // Set only while the notification icon is available.
     private bool quitting;
@@ -479,7 +489,7 @@ internal sealed partial class Daybook : Window
         }
         catch (IOException) { return; }
         catch (UnauthorizedAccessException) { return; }
-        tray.ShowBalloonTip(5000, "Daybook は起動しています", "終了するときは、通知領域のアイコンを右クリックして「終了」を選びます。", Forms.ToolTipIcon.None);
+        tray.ShowBalloonTip(5000, "Dayledge は起動しています", "終了するときは、通知領域のアイコンを右クリックして「終了」を選びます。", Forms.ToolTipIcon.None);
     }
 
     private Window mini;
@@ -517,7 +527,7 @@ internal sealed partial class Daybook : Window
         miniIndex = 0;
         mini = new Window
         {
-            Title = "Daybook · 今日", Width = 250, Height = 32, AllowsTransparency = true, ShowActivated = false, WindowStyle = WindowStyle.None,
+            Title = "Dayledge · 今日", Width = 250, Height = 32, AllowsTransparency = true, ShowActivated = false, WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, FontFamily = FontFamily
         };
         mini.Closed += (sender, args) =>
@@ -531,14 +541,32 @@ internal sealed partial class Daybook : Window
         DrawMini();
         mini.Show();
         PositionMini();
-        var visibilityTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        var visibilityTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         visibilityTimer.Tick += (sender, args) =>
         {
             if (mini != null && KeepMiniVisible() && !miniPopup.IsOpen) PositionMini();
         };
-        mini.Closed += (sender, args) => visibilityTimer.Stop();
+        // When another window or the taskbar comes to the front, put the strip back on top at once
+        // instead of waiting for the timer, so it does not vanish for a moment (2.2.3).
+        foregroundHook = (hook, kind, window, objectId, child, thread, time) =>
+        {
+            if (mini != null && mini.IsVisible && miniPopup != null && !miniPopup.IsOpen) PositionMini();
+        };
+        var hookHandle = SetWinEventHook(3, 3, IntPtr.Zero, foregroundHook, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context.
+        mini.Closed += (sender, args) =>
+        {
+            visibilityTimer.Stop();
+            if (hookHandle != IntPtr.Zero) UnhookWinEvent(hookHandle);
+        };
         visibilityTimer.Start();
     }
+
+    private delegate void WinEventProc(IntPtr hook, uint kind, IntPtr window, int objectId, int child, uint thread, uint time);
+    private WinEventProc foregroundHook; // Kept here so the collector does not take it while Windows still calls it.
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hook);
 
     private bool miniOnLeft;
 
@@ -610,7 +638,7 @@ internal sealed partial class Daybook : Window
         }
         catch (Exception error)
         {
-            MessageBox.Show(mini ?? (Window)this, "表示位置を保存できませんでした。\n" + error.Message, "Daybook");
+            MessageBox.Show(mini ?? (Window)this, "表示位置を保存できませんでした。\n" + error.Message, "Dayledge");
             return;
         }
         miniOnLeft = left;
@@ -805,7 +833,7 @@ internal sealed partial class Daybook : Window
         });
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 2, 0, 30) };
         brand.Children.Add(BrandMark(34, 16));
-        var name = Label("Daybook", 21, theme.Ink, FontWeights.SemiBold);
+        var name = Label("Dayledge", 21, theme.Ink, FontWeights.SemiBold);
         name.Margin = new Thickness(10, 0, 0, 0);
         brand.Children.Add(name);
         sidebar.Children.Add(brand);
@@ -1222,14 +1250,14 @@ internal sealed partial class Daybook : Window
     {
         if (loadError != null)
         {
-            MessageBox.Show(owner, "保存データを読み込めなかったため、変更を保存できません。", "Daybook",
+            MessageBox.Show(owner, "保存データを読み込めなかったため、変更を保存できません。", "Dayledge",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
         try { store.Save(updated); }
         catch (Exception error)
         {
-            MessageBox.Show(owner, "変更を保存できませんでした。\n" + error.Message, "Daybook",
+            MessageBox.Show(owner, "変更を保存できませんでした。\n" + error.Message, "Dayledge",
                 MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
@@ -1913,7 +1941,7 @@ internal sealed partial class Daybook : Window
               <Thumb MinHeight='18'>
                 <Thumb.Template>
                   <ControlTemplate TargetType='Thumb'>
-                    <Border Background='{DynamicResource DaybookScrollbarThumb}' CornerRadius='3' Margin='3,1'/>
+                    <Border Background='{DynamicResource DayledgeScrollbarThumb}' CornerRadius='3' Margin='3,1'/>
                   </ControlTemplate>
                 </Thumb.Template>
               </Thumb>
@@ -1925,7 +1953,7 @@ internal sealed partial class Daybook : Window
     </Setter.Value>
   </Setter>
 </Style>");
-        style.Resources.Add("DaybookScrollbarThumb", theme.Muted);
+        style.Resources.Add("DayledgeScrollbarThumb", theme.Muted);
         style.Setters.Add(new Setter(Control.BackgroundProperty, theme.Canvas));
         return style;
     }

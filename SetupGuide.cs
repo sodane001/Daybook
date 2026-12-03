@@ -6,7 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 
 /// <summary>
-/// The guide shown the first time Daybook opens (2.2.2): a few pages, inside the main window, that choose the settings of this PC.
+/// The guide shown the first time Dayledge opens (2.2.2): a few pages, inside the main window, that choose the settings of this PC.
 /// It appears while no settings file exists, and finishing or skipping it writes one, so it is shown only once.
 /// </summary>
 internal sealed partial class Daybook
@@ -46,7 +46,7 @@ internal sealed partial class Daybook
         try { if (apply || !File.Exists(AppSettings.PathIn(store.FolderPath))) chosen.Save(store.FolderPath); }
         catch (Exception error)
         {
-            MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Daybook", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Dayledge", MessageBoxButton.OK, MessageBoxImage.Error);
             if (apply) return;
         }
         guide = null;
@@ -57,7 +57,7 @@ internal sealed partial class Daybook
             if (state.AutoStart != state.CurrentAutoStart)
             {
                 try { SetAutoStart(state.AutoStart); }
-                catch (Exception error) { MessageBox.Show(this, "自動起動の設定を変更できませんでした。\n" + error.Message, "Daybook"); }
+                catch (Exception error) { MessageBox.Show(this, "自動起動の設定を変更できませんでした。\n" + error.Message, "Dayledge"); }
             }
         }
         page = 0;
@@ -98,7 +98,7 @@ internal sealed partial class Daybook
             GuideHeading(body, "タスクバーの表示", "今日の予定と To Do を、タスクバーの上に小さく表示します。");
             body.Children.Add(GuideStripPreview(draft.TaskbarMode, state.Left));
             var rows = new StackPanel();
-            SettingRow(rows, "表示するとき", "「常に表示」にすると、Daybook を開いている間も閉じている間も表示します。",
+            SettingRow(rows, "表示するとき", "「常に表示」にすると、Dayledge を開いている間も閉じている間も表示します。",
                 new[] { "最小化したとき", "常に表示", "表示しない" }, draft.TaskbarMode, value => { draft.TaskbarMode = value; redraw(); });
             SettingRow(rows, "表示する位置", "タスクバーの左側か右側を選べます。",
                 new[] { "左側", "右側" }, state.Left ? 0 : 1, value => { state.Left = value == 0; redraw(); });
@@ -108,7 +108,7 @@ internal sealed partial class Daybook
         }
         else if (step == 2)
         {
-            GuideHeading(body, "起動と終了", "Daybook を閉じたときと、Windows を起動したときの動きを選びます。");
+            GuideHeading(body, "起動と終了", "Dayledge を閉じたときと、Windows を起動したときの動きを選びます。");
             var rows = new StackPanel();
             SettingRow(rows, "閉じるボタン（×）", "通知領域に残すと、画面を閉じている間も Google 連携の同期とタスクバーの表示が続きます。",
                 new[] { "通知領域に残す", "終了する" }, draft.QuitOnClose ? 1 : 0, value => { draft.QuitOnClose = value == 1; redraw(); });
@@ -164,7 +164,7 @@ internal sealed partial class Daybook
         mark.Margin = new Thickness(0, 0, 14, 0);
         top.Children.Add(mark);
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(Label("Daybook へようこそ", 26, theme.Ink, FontWeights.SemiBold));
+        titles.Children.Add(Label("Dayledge へようこそ", 26, theme.Ink, FontWeights.SemiBold));
         titles.Children.Add(Label("予定と To Do を、ひとつの画面で。", 14, theme.Muted));
         top.Children.Add(titles);
         body.Children.Add(top);
@@ -255,7 +255,7 @@ internal sealed partial class Daybook
             taskbar.Children.Add(strip);
         }
         var caption = Label(mode == AppSettings.TaskbarNever ? "タスクバーには表示しません。"
-            : mode == AppSettings.TaskbarAlways ? "いつも表示します。" : "Daybook を最小化している間だけ表示します。", 12, theme.Muted);
+            : mode == AppSettings.TaskbarAlways ? "いつも表示します。" : "Dayledge を最小化している間だけ表示します。", 12, theme.Muted);
         caption.Margin = new Thickness(2, 6, 0, 14);
         var frame = new StackPanel();
         frame.Children.Add(taskbar);

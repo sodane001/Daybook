@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.2.2')
+﻿param([string] $Version = '2.2.3')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -39,7 +39,7 @@ finally {
     $hasher.Dispose()
 }
 $packageCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
-$output = Join-Path $PSScriptRoot 'DaybookSetup.msi'
+$output = Join-Path $PSScriptRoot 'DayledgeSetup.msi'
 $stage = Join-Path $env:TEMP ('DaybookSetup-' + [guid]::NewGuid().ToString('N'))
 $exe = Join-Path $stage 'Daybook.exe'
 $cab = Join-Path $stage 'Daybook.cab'
@@ -191,11 +191,11 @@ try {
 Property|Value
 s72|l0
 Property|Property
-ProductName|Daybook
+ProductName|Dayledge
 ProductVersion|$Version
 ProductCode|$productCode
 UpgradeCode|$upgradeCode
-Manufacturer|Daybook
+Manufacturer|Dayledge
 ProductLanguage|1041
 ARPNOMODIFY|1
 ARPPRODUCTICON|Daybook.ico
@@ -211,7 +211,7 @@ Directory|Directory
 TARGETDIR||SourceDir
 LocalAppDataFolder|TARGETDIR|.
 UserPrograms|LocalAppDataFolder|Programs
-INSTALLDIR|UserPrograms|Daybook
+INSTALLDIR|UserPrograms|Dayledge
 ProgramMenuFolder|TARGETDIR|.
 '@
 
@@ -219,14 +219,14 @@ ProgramMenuFolder|TARGETDIR|.
 Feature|Feature_Parent|Title|Description|Display|Level|Directory_|Attributes
 s38|S38|L64|L255|I2|i2|S72|i2
 Feature|Feature
-MainFeature||Daybook|To Do・予定管理|1|1|INSTALLDIR|0
+MainFeature||Dayledge|To Do・予定管理|1|1|INSTALLDIR|0
 '@
 
         Add-Table 'Component' @'
 Component|ComponentId|Directory_|Attributes|Condition|KeyPath
 s72|S38|s72|i2|S255|S72
 Component|Component
-DaybookFiles|{B40282F6-4E45-4580-9A70-0B078DA900C9}|INSTALLDIR|4||InstallMarker
+DaybookFiles|{7ED7C3C9-09E0-4DD9-9027-2FADFF4B648A}|INSTALLDIR|4||InstallMarker
 '@
 
         Add-Table 'FeatureComponents' @'
@@ -241,7 +241,7 @@ MainFeature|DaybookFiles
 File|Component_|FileName|FileSize|Version|Language|Attributes|Sequence
 s72|s72|l255|i4|S72|S20|I2|i2
 File|File
-Daybook.exe|DaybookFiles|Daybook.exe|$size|${Version}.0||16384|1
+Daybook.exe|DaybookFiles|Dayledge.exe|$size|${Version}.0||16384|1
 "@
 
         Add-Table 'Media' @'
@@ -257,14 +257,14 @@ Registry|Root|Key|Name|Value|Component_
 s72|i2|l255|L255|L0|s72
 Registry|Registry
 InstallMarker|1|Software\Daybook\Installer|Installed|#1|DaybookFiles
-AutoStart|1|Software\Microsoft\Windows\CurrentVersion\Run|Daybook|"[#Daybook.exe]" --startup|DaybookFiles
+AutoStart|1|Software\Microsoft\Windows\CurrentVersion\Run|Dayledge|"[#Daybook.exe]" --startup|DaybookFiles
 '@
 
         Add-Table 'Shortcut' @'
 Shortcut|Directory_|Name|Component_|Target|Arguments|Description|Hotkey|Icon_|IconIndex|ShowCmd|WkDir
 s72|s72|l128|s72|s72|L255|L255|I2|S72|I2|I2|S72
 Shortcut|Shortcut
-StartDaybook|ProgramMenuFolder|Daybook|DaybookFiles|[#Daybook.exe]||To Do・予定管理||Daybook.ico|0|1|INSTALLDIR
+StartDaybook|ProgramMenuFolder|Dayledge|DaybookFiles|[#Daybook.exe]||To Do・予定管理||Daybook.ico|0|1|INSTALLDIR
 '@
 
         Add-Table 'RemoveFile' @'
@@ -300,7 +300,7 @@ Binary|Name
             $graphics.FillRectangle($gradient, $bounds)
             $graphics.DrawIcon($logo, [Drawing.Rectangle]::new(46, 31, 108, 108))
             $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-            $graphics.DrawString('Daybook', $titleFont, [Drawing.Brushes]::White, 183, 27)
+            $graphics.DrawString('Dayledge', $titleFont, [Drawing.Brushes]::White, 183, 27)
             $graphics.DrawString("Version $displayVersion", $versionFont, [Drawing.Brushes]::AliceBlue, 186, 92)
             $bitmap.Save($bannerPath, [Drawing.Imaging.ImageFormat]::Bmp)
         }
@@ -340,7 +340,7 @@ Condition|Description
 s255|l255
 LaunchCondition|Condition
 Installed OR NOT ALLUSERS|現在のユーザー向けにインストールしてください。
-Installed OR NOT NEWERDAYBOOK|より新しいバージョンの Daybook がインストールされています。
+Installed OR NOT NEWERDAYBOOK|より新しいバージョンの Dayledge がインストールされています。
 '@
 
         Add-Table 'InstallExecuteSequence' @'
@@ -400,30 +400,30 @@ HeadingText|Yu Gothic UI|15||1
 Dialog|HCentering|VCentering|Width|Height|Attributes|Title|Control_First|Control_Default|Control_Cancel
 s72|i2|i2|i2|i2|i4|L128|s50|S50|S50
 Dialog|Dialog
-Ready|50|50|392|229|3|Daybook セットアップ|InstallButton|InstallButton|CancelButton
-Progress|50|50|392|229|1|Daybook セットアップ|CancelButton|CancelButton|CancelButton
-Complete|50|50|392|229|3|Daybook セットアップ|FinishButton|FinishButton|FinishButton
-Failed|50|50|392|229|3|Daybook セットアップ|CloseButton|CloseButton|CloseButton
-ConfirmCancel|50|50|277|95|3|Daybook セットアップ|ContinueButton|ContinueButton|ContinueButton
+Ready|50|50|392|229|3|Dayledge セットアップ|InstallButton|InstallButton|CancelButton
+Progress|50|50|392|229|1|Dayledge セットアップ|CancelButton|CancelButton|CancelButton
+Complete|50|50|392|229|3|Dayledge セットアップ|FinishButton|FinishButton|FinishButton
+Failed|50|50|392|229|3|Dayledge セットアップ|CloseButton|CloseButton|CloseButton
+ConfirmCancel|50|50|277|95|3|Dayledge セットアップ|ContinueButton|ContinueButton|ContinueButton
 '@
 
         $controls = @'
 Dialog_|Control|Type|X|Y|Width|Height|Attributes|Property|Text|Control_Next|Help
 s72|s50|s20|i2|i2|i2|i2|i4|S50|L0|S50|L50
 Control|Dialog_|Control
-Ready|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook をインストール||
-Ready|Body|Text|24|113|344|27|3||このユーザーのスタートメニューに Daybook を追加します。||
-Ready|ReplaceBody|Text|24|113|344|27|2||以前の Daybook を入れ替えます。To Do と予定は引き継がれます。||
+Ready|Heading|Text|24|83|344|24|3||{\HeadingText}Dayledge をインストール||
+Ready|Body|Text|24|113|344|27|3||このユーザーのスタートメニューに Dayledge を追加します。||
+Ready|ReplaceBody|Text|24|113|344|27|2||以前のバージョン（Daybook）を Dayledge に入れ替えます。To Do と予定は引き継がれます。||
 Ready|Location|Text|24|150|344|15|3||インストール先||
 Ready|Path|Text|24|164|344|24|131075||[INSTALLDIR]||
 Ready|InstallButton|PushButton|195|197|94|22|3||インストール|CancelButton|
 Ready|CancelButton|PushButton|298|197|70|22|3||キャンセル|InstallButton|
 Progress|Heading|Text|24|83|344|24|3||{\HeadingText}セットアップを実行しています||
-Progress|Body|Text|24|113|344|27|3||起動中の Daybook を終了し、ファイルとスタートメニューを更新しています。||
+Progress|Body|Text|24|113|344|27|3||起動中の Dayledge（Daybook）を終了し、ファイルとスタートメニューを更新しています。||
 Progress|Meter|ProgressBar|24|153|344|12|3||進行状況||
 Progress|CancelButton|PushButton|298|197|70|22|3||キャンセル|CancelButton|
-Complete|Heading|Text|24|83|344|24|3||{\HeadingText}Daybook を使う準備ができました||
-Complete|Body|Text|24|113|344|38|3||「完了」を押すと Daybook が起動します。||
+Complete|Heading|Text|24|83|344|24|3||{\HeadingText}Dayledge を使う準備ができました||
+Complete|Body|Text|24|113|344|38|3||「完了」を押すと Dayledge が起動します。||
 Complete|RemovalHeading|Text|24|83|344|24|2||{\HeadingText}アンインストールが完了しました||
 Complete|RemovalBody|Text|24|113|344|38|2||登録した To Do や予定はこの PC に残っています。||
 Complete|FinishButton|PushButton|298|197|70|22|3||完了|FinishButton|

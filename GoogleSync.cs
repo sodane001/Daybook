@@ -298,7 +298,7 @@ internal sealed class SyncStore
 /// <summary>Blocking Google calls. Used from a worker thread, one operation at a time.</summary>
 internal sealed class GoogleDrive
 {
-    // Only Daybook's own hidden folder: this scope cannot see other Drive files, Calendar or Gmail.
+    // Only Dayledge's own hidden folder: this scope cannot see other Drive files, Calendar or Gmail.
     internal const string Scope = "https://www.googleapis.com/auth/drive.appdata";
     internal static string AuthUrl = "https://accounts.google.com/o/oauth2/v2/auth";
     internal static string TokenUrl = "https://oauth2.googleapis.com/token";
@@ -372,7 +372,7 @@ internal sealed class GoogleDrive
             var reply = Token(Form("client_id", client.Id, "client_secret", client.Secret, "code", code,
                 "code_verifier", verifier, "grant_type", "authorization_code", "redirect_uri", redirect));
             if (reply.Scope == null || !reply.Scope.Split(' ').Contains(Scope))
-                throw new SyncException("Google の画面で、Daybook のデータ保存が許可されませんでした。もう一度連携し、許可を選んでください。");
+                throw new SyncException("Google の画面で、Dayledge のデータ保存が許可されませんでした。もう一度連携し、許可を選んでください。");
             if (string.IsNullOrEmpty(reply.RefreshToken))
                 throw new SyncException("Google からログイン情報を受け取れませんでした。もう一度お試しください。");
             refreshToken = reply.RefreshToken;
@@ -392,7 +392,7 @@ internal sealed class GoogleDrive
 <html lang='ja'>
 <meta charset='utf-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>
-<title>Daybook</title>
+<title>Dayledge</title>
 <style>
 :root { --desk: #cfe0fa; --card: #fff; --ink: #14223c; --muted: #52617c; --line: #d5deec; --blue: #1d50b0; --stop: #8c430d; color-scheme: light }
 @media (prefers-color-scheme: dark) {
@@ -413,7 +413,7 @@ p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px so
 </style>
 <body>
 <main class='" + (allowed ? "done" : "stop") + @"'>
-<svg width='96' height='96' viewBox='0 0 96 96' role='img' aria-label='Daybook'>
+<svg width='96' height='96' viewBox='0 0 96 96' role='img' aria-label='Dayledge'>
 <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='#2f74e0'/><stop offset='1' stop-color='#19459c'/></linearGradient></defs>
 <rect x='2' y='2' width='92' height='92' rx='24' fill='url(#g)'/>
 <rect x='19' y='26' width='58' height='51' rx='8' fill='#f8fbff'/><path d='M19 42V34a8 8 0 0 1 8-8h42a8 8 0 0 1 8 8v8z' fill='#d0e4ff'/>
@@ -422,8 +422,8 @@ p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px so
 @"fill='none' stroke='#1d50b0' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/>
 </svg>
 " + (allowed ? @"<h1>ログインを確認しました</h1>
-<p>Daybook の画面に戻り、連携の確認に進んでください。</p>" : @"<h1>連携をキャンセルしました</h1>
-<p>連携するときは、Daybook の「Google 連携」からもう一度お試しください。</p>") + @"
+<p>Dayledge の画面に戻り、連携の確認に進んでください。</p>" : @"<h1>連携をキャンセルしました</h1>
+<p>連携するときは、Dayledge の「Google 連携」からもう一度お試しください。</p>") + @"
 <p class='close'>このページは閉じて構いません。</p>
 </main>
 </body>
@@ -465,7 +465,7 @@ p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px so
                     string value;
                     bool ours = line[0] == "GET" && query.TryGetValue("state", out value) && value == state;
                     bool allowed = ours && query.ContainsKey("code");
-                    var body = Encoding.UTF8.GetBytes(ours ? LoginPage(allowed) : "<!doctype html><meta charset=utf-8><title>Daybook</title>");
+                    var body = Encoding.UTF8.GetBytes(ours ? LoginPage(allowed) : "<!doctype html><meta charset=utf-8><title>Dayledge</title>");
                     var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (ours ? "200 OK" : "404 Not Found") +
                         "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer" +
                         "\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
@@ -594,7 +594,7 @@ p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px so
         try { data = Json.Read<SyncFile>(bytes); }
         catch (SerializationException) { data = null; }
         if (data != null && data.Version > 1)
-            throw new SyncException("別の PC で新しいバージョンの Daybook が使われています。この PC の Daybook も更新してください。");
+            throw new SyncException("別の PC で新しいバージョンの Dayledge が使われています。この PC の Dayledge も更新してください。");
         if (data == null || data.Version != 1 || !SyncMerge.Valid(data.Records))
             throw new SyncException("Google に保存されたデータを読み取れませんでした。データ保護のため、同期を中止しました。");
         if (file.Hash != null) cache[file.Id] = new KeyValuePair<string, SyncFile>(file.Hash, data);

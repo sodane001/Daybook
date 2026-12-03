@@ -248,7 +248,7 @@ internal static class SyncTest
         if (File.Exists(AppSettings.PathIn(folder))) File.Delete(AppSettings.PathIn(folder));
         Set(d, "settings", new AppSettings());
         d.StartGuide(); var t = WinTexts(d);
-        Check(t.Contains("Daybook へようこそ") && t.Contains("1 / 4") && t.Contains("スキップ") && !t.Contains("戻る") && !t.Contains("Google 連携") , "guide: welcome page fills the window");
+        Check(t.Contains("Dayledge へようこそ") && t.Contains("1 / 4") && t.Contains("スキップ") && !t.Contains("戻る") && !t.Contains("Google 連携") , "guide: welcome page fills the window");
         GuideShot(d, shots + "\\guide-1.png");
         Press(d, "設定を始める"); t = WinTexts(d);
         Check(t.Contains("タスクバーの表示") && t.Contains("2 / 4") && t.Contains("いつも表示します。") && t.Contains("戻る"), "guide: taskbar page, always by default");
@@ -260,7 +260,7 @@ internal static class SyncTest
         Press(d, "次へ"); t = WinTexts(d);
         Check(t.Contains("起動と終了") && t.Contains("3 / 4"), "guide: start and close page");
         Press(d, "閉じるボタン（×） 終了する");
-        Press(d, "戻る"); t = WinTexts(d); Check(t.Contains("2 / 4") && t.Contains("Daybook を最小化している間だけ表示します。"), "guide: back keeps choices");
+        Press(d, "戻る"); t = WinTexts(d); Check(t.Contains("2 / 4") && t.Contains("Dayledge を最小化している間だけ表示します。"), "guide: back keeps choices");
         Press(d, "次へ"); Press(d, "次へ"); t = WinTexts(d);
         Check(t.Contains("準備ができました") && t.Contains("最小化したとき・左側") && t.Contains("隠さない") && t.Contains("終了する") && !t.Contains("スキップ"), "guide: summary");
         GuideShot(d, shots + "\\guide-4.png");
@@ -299,6 +299,14 @@ internal static class SyncTest
         Check(s(Daybook.DragTimes(3, 600, 660, 14)) == "600-675" && s(Daybook.DragTimes(3, 600, 660, -200)) == "600-605" && s(Daybook.DragTimes(3, 1400, 1430, 100)) == "1400-1439", "drag bottom edge");
         Check(s(Daybook.DragTimes(4, 600, 660, 62)) == "660-720" && s(Daybook.DragTimes(4, 600, 660, -1000)) == "0-60" && s(Daybook.DragTimes(4, 600, 660, 2000)) == "1379-1439", "move keeps the length");
         w.Close();
+        // Each event in the schedule shows its length (2.2.3).
+        var keep = E(d);
+        var shortEv = new Entry { Id = Guid.NewGuid(), Title = "short", Date = DateTime.Today, IsEvent = true, Time = "13:00", EndTime = "13:30" };
+        var openEv = new Entry { Id = Guid.NewGuid(), Title = "open", Date = DateTime.Today, IsEvent = true, Time = "15:00" };
+        Set(d, "entries", new List<Entry> { ev, shortEv, openEv }); Set(d, "scheduleDay", DateTime.Today); Set(d, "page", 4);
+        var st = Texts(d);
+        Check(st.Contains("10:00–11:00（1時間）") && st.Any(x => x.StartsWith("13:00–13:30（30分）")) && st.Any(x => x.StartsWith("15:00  open")), "schedule shows each length: " + string.Join("|", st.Where(x => x.Contains(":"))));
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
     }    static void Links(Daybook d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;

@@ -1,6 +1,6 @@
 ﻿param(
-    [string] $OutputPath = (Join-Path $PSScriptRoot 'Daybook.exe'),
-    [version] $Version = '2.2.2'
+    [string] $OutputPath = (Join-Path $PSScriptRoot 'Dayledge.exe'),
+    [version] $Version = '2.2.3'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,8 +29,8 @@ $fileVersion = [version]::new($Version.Major, $Version.Minor, [Math]::Max(0, $Ve
 try {
     [IO.File]::WriteAllText($versionSource, @"
 using System.Reflection;
-[assembly: AssemblyTitle("Daybook")]
-[assembly: AssemblyProduct("Daybook")]
+[assembly: AssemblyTitle("Dayledge")]
+[assembly: AssemblyProduct("Dayledge")]
 [assembly: AssemblyVersion("$fileVersion")]
 [assembly: AssemblyFileVersion("$fileVersion")]
 [assembly: AssemblyInformationalVersion("$($fileVersion.ToString(3))")]

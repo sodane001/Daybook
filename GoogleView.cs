@@ -86,7 +86,7 @@ internal sealed partial class Daybook
         if (closeAllowed || args.Cancel || !syncDirty || !GoogleReady) return;
         args.Cancel = true;
         IsEnabled = false;
-        Title = "Daybook - 同期しています…";
+        Title = "Dayledge - 同期しています…";
         await Task.WhenAny(SyncAsync(), Task.Delay(10000)); // Unsent changes stay here and go out at the next launch.
         closeAllowed = true;
         Close();
@@ -187,7 +187,7 @@ internal sealed partial class Daybook
                 OpenFromTray(); // The window may be hidden in the notification area.
                 var state = syncStore.LoadState();
                 string text = (found.Email ?? "選択したアカウント") + " と連携します。\n\nこの PC の予定・To Do（" + entries.Count +
-                    "件）を、Google に保存されている Daybook のデータと一つにまとめます。";
+                    "件）を、Google に保存されている Dayledge のデータと一つにまとめます。";
                 if (state.Account != null && state.Account != found.AccountId)
                     text += "\n\n※前回とは別のアカウントです。この PC にある前のアカウントの予定・To Do も、新しいアカウントに保存されます。";
                 if (confirmGoogle(text + "\n\nよろしいですか？"))
@@ -235,7 +235,7 @@ internal sealed partial class Daybook
         if (googleClient == null)
         {
             heading = "準備が必要です";
-            detail = "この Daybook には、Google 連携用の設定（google-client.json）が組み込まれていません。";
+            detail = "この Dayledge には、Google 連携用の設定（google-client.json）が組み込まれていません。";
         }
         else if (signingIn != null)
         {
@@ -282,7 +282,7 @@ internal sealed partial class Daybook
 
         var about = new StackPanel { Margin = new Thickness(20, 12, 20, 20) };
         content.Children.Add(Card(about, new Thickness(0)));
-        AddGoogleText(about, "・保存先は、Google ドライブの Daybook 専用領域です。", theme.Ink);
+        AddGoogleText(about, "・保存先は、Google ドライブの Dayledge 専用領域です。", theme.Ink);
         AddGoogleText(about, "・Google カレンダー、Gmail、ドライブのほかのファイルは読み取りません。", theme.Ink);
         AddGoogleText(about, "・変更の数秒後、起動時、2分ごとに自動で同期します。オフラインの間の変更は、接続後に同期します。", theme.Ink);
         AddGoogleText(about, "・同じ項目を複数の PC で変更したときは、新しい変更が残ります。", theme.Ink);

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 
 /// <summary>
-/// Run by the installer before files are replaced: ends the installed Daybook of this user,
+/// Run by the installer before files are replaced: ends the installed Dayledge (formerly Daybook) of this user,
 /// so an update never leaves the old version running in the notification area.
 /// </summary>
 internal static class DaybookCloser
@@ -14,9 +14,12 @@ internal static class DaybookCloser
     {
         try
         {
-            string target = args.Length == 1 ? Path.GetFullPath(args[0]) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "Daybook", "Daybook.exe");
-            var running = Process.GetProcessesByName("Daybook").Where(p => IsInstalled(p, target)).ToList();
+            // 2.2.3 renamed the app to Dayledge; an update from an older version ends the Daybook it replaces.
+            string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+            var targets = args.Length == 1 ? new[] { Path.GetFullPath(args[0]) }
+                : new[] { Path.Combine(programs, "Dayledge", "Dayledge.exe"), Path.Combine(programs, "Daybook", "Daybook.exe") };
+            var running = Process.GetProcessesByName("Dayledge").Concat(Process.GetProcessesByName("Daybook"))
+                .Where(p => targets.Any(target => IsInstalled(p, target))).ToList();
             if (running.Count == 0) return 0;
             bool asked = false;
             try

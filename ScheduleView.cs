@@ -351,10 +351,12 @@ internal sealed partial class Daybook
     {
         double height = Math.Max(20, (end - start) * HourHeight / 60 - 2);
         string range = open ? Clock(start) : Clock(start) + "–" + Clock(end);
+        // Each event shows how long it lasts (2.2.3); while dragged, the length follows.
+        string length = open ? "" : "（" + DurationText(end - start) + "）";
         var words = new StackPanel();
         if (height < 40)
         {
-            var line = Label(range + "  " + entry.Title, 12, theme.Ink, FontWeights.SemiBold);
+            var line = Label(range + length + "  " + entry.Title, 12, theme.Ink, FontWeights.SemiBold);
             line.TextTrimming = TextTrimming.CharacterEllipsis;
             words.Children.Add(line);
         }
@@ -363,7 +365,7 @@ internal sealed partial class Daybook
             var title = Label(entry.Title, 13, theme.Ink, FontWeights.SemiBold);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             words.Children.Add(title);
-            words.Children.Add(Label(range, 11, theme.Muted));
+            words.Children.Add(Label(range + length, 11, theme.Muted));
             if (height >= 80 && !string.IsNullOrWhiteSpace(entry.Notes))
             {
                 var notes = Label(entry.Notes, 11, theme.Muted);
@@ -381,7 +383,7 @@ internal sealed partial class Daybook
         button.Height = height;
         button.Padding = new Thickness(5, height < 40 ? 1 : 4, 6, 2);
         button.VerticalContentAlignment = height < 40 ? VerticalAlignment.Center : VerticalAlignment.Top;
-        button.ToolTip = entry.Title + "\n" + (open ? range + "（終了時刻なし）" : range)
+        button.ToolTip = entry.Title + "\n" + (open ? range + "（終了時刻なし）" : range + length)
             + (string.IsNullOrWhiteSpace(entry.Notes) ? "" : "\n" + entry.Notes)
             + "\n上下の端をドラッグして長さを、長押ししてから上下に動かして時刻を変えられます。";
         Canvas.SetTop(button, start * HourHeight / 60 + 1);
@@ -390,6 +392,8 @@ internal sealed partial class Daybook
     private const int SnapMinutes = 5;
     private const double EdgeGrip = 7;
     private const int LastMinute = 23 * 60 + 59;
+    private const int HoldMilliseconds = 400;
+    private const double HoldWobble = 10;
 
     private enum DragKind { None, Waiting, Top, Bottom, Move }
 
@@ -419,8 +423,17 @@ internal sealed partial class Daybook
         double downY = 0;
         Point downPoint = new Point();
         int start = block.Start, end = block.End;
-        var hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        var hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoldMilliseconds) };
+        var held = new System.Diagnostics.Stopwatch();
         Func<FrameworkElement> layer = () => VisualTreeHelper.GetParent(button) as FrameworkElement;
+        Action beginMove = () =>
+        {
+            hold.Stop();
+            kind = DragKind.Move;
+            button.Opacity = 0.85;
+            Panel.SetZIndex(button, 5);
+            button.Cursor = Cursors.SizeAll;
+        };
         Action restore = () =>
         {
             button.Opacity = 1;
@@ -431,17 +444,14 @@ internal sealed partial class Daybook
         {
             hold.Stop();
             if (kind != DragKind.Waiting || Mouse.LeftButton != MouseButtonState.Pressed) return;
-            kind = DragKind.Move;
-            button.Opacity = 0.85;
-            Panel.SetZIndex(button, 5);
-            button.Cursor = Cursors.SizeAll;
+            beginMove();
         };
         button.PreviewMouseLeftButtonDown += (sender, args) =>
         {
             if (layer() == null) return;
             var point = args.GetPosition(button);
             kind = point.Y <= EdgeGrip ? DragKind.Top : point.Y >= button.ActualHeight - EdgeGrip ? DragKind.Bottom : DragKind.Waiting;
-            if (kind == DragKind.Waiting) hold.Start();
+            if (kind == DragKind.Waiting) { hold.Start(); held.Restart(); }
             else Panel.SetZIndex(button, 5);
             downY = args.GetPosition(layer()).Y;
             downPoint = point;
@@ -460,14 +470,19 @@ internal sealed partial class Daybook
             }
             if (kind == DragKind.Waiting)
             {
-                // Moving before the press is held long enough is not a move.
-                if (Math.Abs(point.Y - downPoint.Y) > 6 || Math.Abs(point.X - downPoint.X) > 6)
+                // The timer can be late while the pointer already moves, so the time held decides (2.2.3).
+                if (held.ElapsedMilliseconds >= HoldMilliseconds) beginMove();
+                else
                 {
-                    hold.Stop();
-                    kind = DragKind.None;
-                    button.ReleaseMouseCapture();
+                    // Moving clearly before the press is held long enough is not a move; a small wobble is allowed.
+                    if (Math.Abs(point.Y - downPoint.Y) > HoldWobble || Math.Abs(point.X - downPoint.X) > HoldWobble)
+                    {
+                        hold.Stop();
+                        kind = DragKind.None;
+                        button.ReleaseMouseCapture();
+                    }
+                    return;
                 }
-                return;
             }
             var parent = layer();
             if (parent == null) return;
@@ -482,6 +497,14 @@ internal sealed partial class Daybook
         button.PreviewMouseLeftButtonUp += (sender, args) =>
         {
             hold.Stop();
+            if (kind == DragKind.Waiting && held.ElapsedMilliseconds >= HoldMilliseconds && layer() != null)
+            {
+                // Held long enough and let go before the timer came: still a move to where it was let go.
+                var times = DragTimes((int)DragKind.Move, block.Start, block.End, (args.GetPosition(layer()).Y - downY) * 60 / HourHeight);
+                start = times.Item1;
+                end = times.Item2;
+                kind = DragKind.Move;
+            }
             var finished = kind;
             kind = DragKind.None;
             if (button.IsMouseCaptured) button.ReleaseMouseCapture();

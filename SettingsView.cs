@@ -68,7 +68,7 @@ internal sealed partial class Daybook
         try { updated.Save(store.FolderPath); }
         catch (Exception error)
         {
-            MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Daybook", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Dayledge", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
         settings = updated;
@@ -93,7 +93,7 @@ internal sealed partial class Daybook
     {
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 23) };
         heading.Children.Add(Label("設定", 32, theme.Ink, FontWeights.SemiBold));
-        var sub = Label("この PC での Daybook の動作を設定します。設定は Google 連携では同期されません。", 14, theme.Muted);
+        var sub = Label("この PC での Dayledge の動作を設定します。設定は Google 連携では同期されません。", 14, theme.Muted);
         sub.TextWrapping = TextWrapping.Wrap;
         sub.Margin = new Thickness(0, 5, 0, 0);
         heading.Children.Add(sub);
@@ -121,7 +121,7 @@ internal sealed partial class Daybook
             new[] { "自動で起動する", "起動しない" }, autoStart ? 0 : 1, value =>
             {
                 try { SetAutoStart(value == 0); }
-                catch (Exception error) { MessageBox.Show(this, "自動起動の設定を変更できませんでした。\n" + error.Message, "Daybook"); }
+                catch (Exception error) { MessageBox.Show(this, "自動起動の設定を変更できませんでした。\n" + error.Message, "Dayledge"); }
                 Draw();
             });
 
@@ -192,14 +192,49 @@ internal sealed partial class Daybook
         return front != own && IsFullscreen(front);
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
+    // Windows' own overlays (Alt+Tab, Start, search, notifications, task view) can cover the whole screen for a moment.
+    // They are not full-screen apps, so the strip stays (2.2.3).
+    private static readonly string[] ShellClasses =
+    {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "MultitaskingViewFrame", "XamlExplorerHostIslandWindow",
+        "ForegroundStaging", "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow",
+        "Shell_InputSwitchTopLevelWindow", "LockScreenControllerProxyWindow"
+    };
+    private static readonly string[] ShellProcesses =
+    {
+        "explorer", "StartMenuExperienceHost", "ShellExperienceHost", "SearchHost", "SearchApp", "ShellHost", "TextInputHost", "LockApp"
+    };
+
+    private static bool IsShellWindow(IntPtr window, string kind)
+    {
+        if (Array.IndexOf(ShellClasses, kind) >= 0) return true;
+        uint id;
+        GetWindowThreadProcessId(window, out id);
+        try
+        {
+            using (var process = System.Diagnostics.Process.GetProcessById((int)id))
+                return Array.IndexOf(ShellProcesses, process.ProcessName) >= 0;
+        }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>True when the window covers the whole screen that holds the taskbar.</summary>
     internal static bool IsFullscreen(IntPtr front)
     {
-        if (front == IntPtr.Zero) return false;
+        if (front == IntPtr.Zero || !IsWindowVisible(front)) return false;
+        int cloaked;
+        if (DwmGetWindowAttribute(front, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0) return false; // Hidden by Windows.
         var name = new StringBuilder(64);
         GetClassName(front, name, name.Capacity);
         string kind = name.ToString();
-        if (kind == "Progman" || kind == "WorkerW" || kind == "Shell_TrayWnd" || kind == "Shell_SecondaryTrayWnd") return false;
+        if (IsShellWindow(front, kind)) return false;
         var bar = FindWindow("Shell_TrayWnd", null);
         var screen = MonitorFromWindow(front, 2);
         if (bar == IntPtr.Zero || screen != MonitorFromWindow(bar, 2)) return false;
@@ -210,10 +245,17 @@ internal sealed partial class Daybook
             && window.Right >= info.Monitor.Right && window.Bottom >= info.Monitor.Bottom;
     }
 
+    private DateTime fullscreenSince = DateTime.MinValue;
+    private const int FullscreenDelay = 700;
+
     /// <summary>Hides the strip while something runs full screen, and brings it back afterwards.</summary>
     private bool KeepMiniVisible()
     {
-        bool hide = !settings.KeepOnFullscreen && FullscreenInFront(new WindowInteropHelper(mini).Handle);
+        bool covered = !settings.KeepOnFullscreen && FullscreenInFront(new WindowInteropHelper(mini).Handle);
+        // Hide only when the full-screen window stays a moment, so a brief switch does not make the strip blink (2.2.3).
+        if (!covered) fullscreenSince = DateTime.MinValue;
+        else if (fullscreenSince == DateTime.MinValue) fullscreenSince = DateTime.UtcNow;
+        bool hide = covered && (!mini.IsVisible || DateTime.UtcNow - fullscreenSince >= TimeSpan.FromMilliseconds(FullscreenDelay));
         if (hide)
         {
             if (mini.IsVisible)
