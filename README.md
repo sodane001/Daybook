@@ -2,6 +2,10 @@
 
 Windows 用の予定・To Do 管理アプリです（2.2.2 までの名前は Daybook）。今日やること、時間ごとのスケジュール、月のカレンダーをひとつの画面で扱えます。
 
+[![Dayledge の紹介動画（1分）](https://img.youtube.com/vi/wpKKxi3RuSs/maxresdefault.jpg)](https://www.youtube.com/watch?v=wpKKxi3RuSs)
+
+▶ [紹介動画（1分）を YouTube で見る](https://www.youtube.com/watch?v=wpKKxi3RuSs)
+
 - 紹介ページ：https://sodane001.pages.dev/daybook-app
 - プライバシーポリシー：https://sodane001.pages.dev/daybook-privacy
 - 利用規約：https://sodane001.pages.dev/daybook-terms
