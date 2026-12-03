@@ -1,6 +1,6 @@
 ﻿param(
     [string] $OutputPath = (Join-Path $PSScriptRoot 'Dayledge.exe'),
-    [version] $Version = '2.2.3'
+    [version] $Version = '2.3.0'
 )
 
 $ErrorActionPreference = 'Stop'

@@ -8,7 +8,7 @@ Windows 用の予定・To Do 管理アプリです（2.2.2 までの名前は Da
 
 ## ダウンロード
 
-[Releases](https://github.com/sodane001/Daybook/releases) から `DayledgeSetup-バージョン.msi`（2.2.2 までは `DaybookSetup-バージョン.msi`）をダウンロードして実行します。Daybook から更新すると、To Do・予定・設定はそのまま引き継がれます。管理者権限は不要です（現在のユーザーにインストールします）。
+[Releases](https://github.com/sodane001/Dayledge/releases) から `DayledgeSetup-バージョン.msi`（2.2.2 までは `DaybookSetup-バージョン.msi`）をダウンロードして実行します。Daybook から更新すると、To Do・予定・設定はそのまま引き継がれます。管理者権限は不要です（現在のユーザーにインストールします）。
 
 「Pre-release」と表示されている版は開発版です。
 
