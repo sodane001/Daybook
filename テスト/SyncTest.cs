@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -278,6 +278,96 @@ internal static class SyncTest
         var side = (string)typeof(EntryStore).GetProperty("MiniSidePath", Any).GetValue(Get(d, "store")); if (File.Exists(side)) File.Delete(side);
         Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
     }
+    // 2.3.3: the strip widens into the free part of the taskbar, and what it shows can be chosen.
+    static void Strip(Dayledge d, string shots)
+    {
+        var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        var keep = E(d); var keepSettings = Get(d, "settings");
+        Func<int, int, TaskbarSpace.Span> sp = (l, r) => new TaskbarSpace.Span(l, r);
+        // Centred icons at 1920: Start 496.., apps to 1425, tray from 1539.
+        var bar = new List<TaskbarSpace.Span> { sp(496, 541), sp(543, 763), sp(765, 1425), sp(1539, 1920) };
+        var l1 = TaskbarSpace.Free(bar, 0, 1920, true, 100, 6).Value; var r1 = TaskbarSpace.Free(bar, 0, 1920, false, 100, 6).Value;
+        Check(l1.Left == 0 && l1.Right == 490 && r1.Left == 1431 && r1.Right == 1533, "free space: centred icons " + l1.Left + "-" + l1.Right + " / " + r1.Left + "-" + r1.Right);
+        // Widgets at the far left take that part.
+        bar.Add(sp(0, 160)); var l2 = TaskbarSpace.Free(bar, 0, 1920, true, 100, 6).Value;
+        Check(l2.Left == 166 && l2.Right == 490, "free space: after widgets");
+        // Icons at the left: both sides use the one gap.
+        var lefty = new List<TaskbarSpace.Span> { sp(0, 44), sp(46, 600), sp(1600, 1920) };
+        var l3 = TaskbarSpace.Free(lefty, 0, 1920, true, 100, 6).Value; var r3 = TaskbarSpace.Free(lefty, 0, 1920, false, 100, 6).Value;
+        Check(l3.Left == 606 && l3.Right == 1594 && r3.Left == 606 && r3.Right == 1594, "free space: icons at the left");
+        // Small gaps between buttons are not used; with no room the widest gap comes back.
+        var full = new List<TaskbarSpace.Span> { sp(0, 900), sp(940, 1920) };
+        var w = TaskbarSpace.Free(full, 0, 1920, true, 100, 6).Value; Check(w.Left == 906 && w.Right == 934, "free space: no room, widest gap");
+        Check(TaskbarSpace.Free(new[] { sp(0, 1920) }, 0, 1920, true, 100, 6) == null, "free space: none");
+        Check(TaskbarSpace.Occupied(IntPtr.Zero, 0, 0, 100, 40) == null, "reading a missing taskbar fails quietly");
+
+        // What the strip shows.
+        var now = DateTime.Today.AddHours(12);
+        Func<string, int, int, DateTime, Entry> ev = (n, sm, e, day) => new Entry { Id = Guid.NewGuid(), Title = n, Date = day, IsEvent = true, Time = day.AddMinutes(sm).ToString("HH:mm"), EndTime = e < 0 ? null : day.AddMinutes(e).ToString("HH:mm") };
+        var list = new List<Entry> { ev("past", 540, 600, DateTime.Today), ev("cur", 690, 750, DateTime.Today), ev("later", 840, 900, DateTime.Today),
+            ev("tmr", 600, 660, DateTime.Today.AddDays(1)),
+            new Entry { Id = Guid.NewGuid(), Title = "todo1", Priority = Priority.High, Date = DateTime.Today.AddDays(-1) } };
+        Set(d, "entries", list);
+        var s = new AppSettings(); Set(d, "settings", s);
+        Func<List<string>> lines = () => d.StripLines(DateTime.Today, now).ToList();
+        var x = lines();
+        Check(x.Count == 4 && x[0] == "09:00–10:00　past" && x[3] == "To Do　期限切れ・高　todo1", "strip: same lines as before by default " + string.Join("|", x));
+        s.StripCountdown = true; s.StripNoPast = true; s.StripTomorrow = true; x = lines();
+        Check(x.Count == 4 && x[0] == "11:30–12:30　cur（いま・残り30分）" && x[1] == "14:00–15:00　later（あと2時間）" && x[2] == "明日　10:00–11:00　tmr", "strip: time left, past hidden, tomorrow " + string.Join("|", x));
+        s.StripNoTimes = true; s.StripNoPriority = true; x = lines();
+        Check(x[0] == "cur（いま・残り30分）" && x[3] == "To Do　期限切れ　todo1", "strip: no times, no priority");
+        s.StripNoEvents = true; x = lines(); Check(x.Count == 1 && x[0].Contains("todo1"), "strip: To Do only");
+        s.StripNoEvents = false; s.StripNoTodos = true; x = lines(); Check(x.Count == 3 && !x.Any(t => t.Contains("todo1")), "strip: events only");
+        var count = (string)typeof(Dayledge).GetMethod("StripCountText", Any).Invoke(d, new object[] { DateTime.Today });
+        Check(count == "予定 3", "strip: count follows the choice " + count);
+
+        // Settings page: choices are saved and shown.
+        Set(d, "settings", new AppSettings()); Set(d, "page", 5); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
+        var tx = Texts(d); Check(tx.Contains("表示の広さ") && tx.Contains("表示する内容") && tx.Contains("予定と To Do") && tx.Contains("予定や To Do が複数あるとき"), "settings: strip rows");
+        Click(d, "表示の広さ 広め"); Click(d, "表示する内容 ロゴ（表示中）"); Click(d, "表示する内容 日付（非表示）"); Click(d, "予定と To Do 残り時間（非表示）");
+        Click(d, "予定と To Do 予定（表示中）"); Click(d, "予定と To Do To Do（表示中）"); Click(d, "予定や To Do が複数あるとき 入るだけ並べる");
+        var saved = AppSettings.Load(folder);
+        Check(saved.StripWidth == 2 && saved.StripNoMark && saved.StripDate && saved.StripCountdown && saved.StripSideBySide, "settings: strip choices saved");
+        Check(saved.StripNoTodos && !saved.StripNoEvents, "settings: turning off both keeps one");
+        Click(d, "表示の広さ 空いている幅いっぱい"); Check(AppSettings.Load(folder).StripWidth == 0, "settings: full width");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":1,\"StripWidth\":9,\"StripNoEvents\":true,\"StripNoTodos\":true}");
+        var odd = AppSettings.Load(folder); Check(odd.StripWidth == 0 && !odd.StripNoEvents && !odd.StripNoTodos, "settings: odd strip values fixed");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":1}");
+        var older = AppSettings.Load(folder); Check(older.StripWidth == 0 && !older.StripNoMark && !older.StripDate && !older.StripSideBySide, "settings: file from 2.3.2 keeps the old look, full width");
+        if (shots != null) { Set(d, "page", 5); Shot5(d, shots + "\\strip-settings.png"); }
+
+        // The strip itself, drawn off screen: wider text asks for more width.
+        Set(d, "settings", new AppSettings()); Set(d, "entries", list);
+        var mini = new Window { Width = 900, Height = 48, WindowStyle = WindowStyle.None, ShowInTaskbar = false, Left = -5000, Top = -5000, AllowsTransparency = true };
+        Set(d, "mini", mini); typeof(Dayledge).GetMethod("DrawMini", Any).Invoke(d, null);
+        double one = (double)Get(d, "stripNeed");
+        var ss = new AppSettings { StripSideBySide = true, StripDate = true, StripCount = true }; Set(d, "settings", ss); typeof(Dayledge).GetMethod("DrawMini", Any).Invoke(d, null);
+        double all = (double)Get(d, "stripNeed");
+        Check(one > 150 && all > one + 200, "strip: needed width " + one + " / " + all);
+        if (shots != null) StripShot(mini, (int)all, shots + "\\strip-wide.png");
+        ss.StripSideBySide = false; ss.StripDate = false; ss.StripCount = false; ss.StripNoMark = true; ss.StripNoToday = true; typeof(Dayledge).GetMethod("DrawMini", Any).Invoke(d, null);
+        Check((double)Get(d, "stripNeed") < one, "strip: less shown, narrower");
+        Set(d, "settings", new AppSettings()); typeof(Dayledge).GetMethod("DrawMini", Any).Invoke(d, null);
+        if (shots != null) StripShot(mini, (int)one, shots + "\\strip-default.png");
+        Set(d, "mini", null); Set(d, "miniPopup", null); mini.Close();
+        File.Delete(AppSettings.PathIn(folder)); Set(d, "settings", keepSettings); Set(d, "entries", keep); Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
+    }
+    static void Shot5(Dayledge d, string file)
+    {
+        typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
+        var v = (FrameworkElement)d.Content; v.Measure(new Size(1000, 1500)); v.Arrange(new Rect(0, 0, 1000, 1500)); v.UpdateLayout();
+        var r = new RenderTargetBitmap(1000, 1500, 96, 96, PixelFormats.Pbgra32); r.Render(v);
+        var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var st = File.Create(file)) p.Save(st);
+    }
+    static void StripShot(Window mini, int width, string file)
+    {
+        var bg = new System.Windows.Controls.Border { Background = new SolidColorBrush(Color.FromRgb(32, 32, 32)), Child = (UIElement)null };
+        var v = (FrameworkElement)mini.Content; mini.Content = null; bg.Child = v;
+        bg.Measure(new Size(width, 48)); bg.Arrange(new Rect(0, 0, width, 48)); bg.UpdateLayout();
+        var r = new RenderTargetBitmap(width, 48, 96, 96, PixelFormats.Pbgra32); r.Render(bg);
+        var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var st = File.Create(file)) p.Save(st);
+        bg.Child = null; mini.Content = v;
+    }
     static string shotDir;
     static void EditorShot(Window w) { var v = (FrameworkElement)w.Content; var r = new RenderTargetBitmap((int)v.ActualWidth + 46, (int)v.ActualHeight + 46, 96, 96, PixelFormats.Pbgra32); r.Render(v); var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(shotDir + "\\editor.png")) p.Save(s); }
     static void Durations(Dayledge d)
@@ -391,6 +481,7 @@ internal static class SyncTest
         Schedule(a);
         Settings(a);
         Guide(a, args[0]);
+        Strip(a, args[0]);
         shotDir = args[0]; Durations(a);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);

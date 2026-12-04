@@ -322,7 +322,7 @@ internal sealed partial class Dayledge : Window
                     if (args.Button == Forms.MouseButtons.Left) ShowMini();
                 };
                 var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-                string lastSummary = null;
+                string lastSummary = null, lastStrip = null;
                 DateTime lastDate = DateTime.MinValue;
                 Action refresh = () =>
                 {
@@ -330,12 +330,22 @@ internal sealed partial class Dayledge : Window
                     var lines = MiniLines(date).ToList();
                     string summary = lines.Count == 0 ? "今日の予定・To Do はありません" : string.Join("  /  ", lines);
                     if (mini != null) PositionMini();
-                    if (lastSummary == summary && lastDate == date) return;
+                    // The strip's own lines too: a time left changes every minute (2.3.3).
+                    string strip = string.Join("\n", StripLines(date)) + "\n" + StripCountText(date);
+                    if (lastSummary == summary && lastStrip == strip && lastDate == date) return;
+                    bool listChanged = lastSummary != summary || lastDate != date;
+                    lastStrip = strip;
+                    if (!listChanged)
+                    {
+                        if (mini != null && (miniPopup == null || !miniPopup.IsOpen)) { DrawMini(); PositionMini(); }
+                        else lastStrip = null; // Try again next minute, once the list is closed.
+                        return;
+                    }
                     lastSummary = summary;
                     lastDate = date;
                     tray.Text = "Dayledge\n" + (summary.Length > 54 ? summary.Substring(0, 53) + "…" : summary);
                     TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo { Description = summary };
-                    if (mini != null) DrawMini();
+                    if (mini != null) { DrawMini(); PositionMini(); }
                 };
                 timer.Tick += (sender, args) => refresh();
                 var stripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -345,8 +355,8 @@ internal sealed partial class Dayledge : Window
                     var button = mini.Content as Button;
                     if (button == null || button.IsMouseOver || miniPopup.IsOpen) return;
                     PositionMini();
-                    var lines = MiniLines(DateTime.Today).ToList();
-                    if (lines.Count > 1)
+                    var lines = StripLines(DateTime.Today).ToList();
+                    if (lines.Count > 1 && !settings.StripSideBySide)
                     {
                         miniIndex = (miniIndex + 1) % lines.Count;
                         miniSummary.Text = lines[miniIndex];
@@ -519,6 +529,65 @@ internal sealed partial class Dayledge : Window
             yield return "To Do　" + (item.Date < date ? "期限切れ・" : "") + PriorityName(item.Priority) + "　" + item.Title;
     }
 
+    /// <summary>The lines on the taskbar strip, with what the settings leave out (2.3.3). The list shows everything.</summary>
+    private IEnumerable<string> StripLines(DateTime date)
+    {
+        return StripLines(date, DateTime.Now);
+    }
+
+    internal IEnumerable<string> StripLines(DateTime date, DateTime now)
+    {
+        int minute = now.Date == date ? now.Hour * 60 + now.Minute : now.Date < date ? -1 : 24 * 60;
+        if (!settings.StripNoEvents)
+        {
+            foreach (var item in entries.Where(e => e.IsEvent && e.Date == date).OrderBy(e => e.Time))
+            {
+                int start, end;
+                bool timed = TryMinutes(item.Time, out start);
+                if (!timed) start = end = -1;
+                else if (!TryMinutes(item.EndTime, out end) || end < start) end = start;
+                if (settings.StripNoPast && timed && end < minute) continue;
+                string left = "";
+                if (settings.StripCountdown && timed)
+                {
+                    if (start > minute) left = "（あと" + DurationText(start - minute) + "）";
+                    else if (end > minute) left = "（いま・残り" + DurationText(end - minute) + "）";
+                }
+                yield return (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title + left;
+            }
+            if (settings.StripTomorrow)
+                foreach (var item in entries.Where(e => e.IsEvent && e.Date == date.AddDays(1)).OrderBy(e => e.Time))
+                    yield return "明日　" + (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title;
+        }
+        if (!settings.StripNoTodos)
+            foreach (var item in entries.Where(e => !e.IsEvent && !e.Done && e.Date <= date)
+                .OrderByDescending(e => e.Priority).ThenBy(e => e.Date).ThenBy(e => e.Title))
+            {
+                var marks = new List<string>();
+                if (item.Date < date) marks.Add("期限切れ");
+                if (!settings.StripNoPriority) marks.Add(PriorityName(item.Priority));
+                yield return "To Do　" + (marks.Count == 0 ? "" : string.Join("・", marks) + "　") + item.Title;
+            }
+    }
+
+    /// <summary>How many events and open To Dos there are today, for the strip.</summary>
+    private string StripCountText(DateTime date)
+    {
+        int events = entries.Count(e => e.IsEvent && e.Date == date);
+        int todos = entries.Count(e => !e.IsEvent && !e.Done && e.Date <= date);
+        var parts = new List<string>();
+        if (!settings.StripNoEvents) parts.Add("予定 " + events);
+        if (!settings.StripNoTodos) parts.Add("To Do " + todos);
+        return string.Join("・", parts);
+    }
+
+    private string StripEmptyText
+    {
+        get { return settings.StripNoEvents ? "To Do なし" : settings.StripNoTodos ? "予定なし" : "予定・To Do なし"; }
+    }
+
+    private const string StripSeparator = "　／　";
+
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
@@ -608,13 +677,28 @@ internal sealed partial class Dayledge : Window
         int left = bounds.Left + (int)(48 * scale.M11);
         int right = bounds.Right - (int)(150 * scale.M11);
         BarRect tray;
-        if (GetWindowRect(FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null), out tray) && tray.Left > left)
-            right = tray.Left - 4;
+        bool hasTray = GetWindowRect(FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null), out tray) && tray.Left > left;
+        if (hasTray) right = tray.Left - 4;
         bool vertical = bounds.Bottom - bounds.Top > bounds.Right - bounds.Left;
         int width = vertical ? bounds.Right - bounds.Left : Math.Min((int)(250 * scale.M11), Math.Max(1, right - left));
+        int x = vertical ? bounds.Left : miniOnLeft ? left : right - width;
+        if (!vertical)
+        {
+            ReadStripRoom(bar, bounds, hasTray ? tray : (BarRect?)null, scale.M11);
+            var room = stripRoom == null ? null : miniOnLeft ? stripRoom[0] : stripRoom[1];
+            if (room.HasValue)
+            {
+                // 2.3.3: as wide as the text needs, up to the chosen width and the free part of the taskbar.
+                int most = AppSettings.StripWidths[settings.StripWidth];
+                int wanted = Math.Max(1, (int)Math.Ceiling(Math.Min(stripNeed, most == 0 ? double.MaxValue : most) * scale.M11));
+                int least = Math.Min(wanted, (int)(100 * scale.M11));
+                // With too little room, a narrow strip still shows; it then covers part of the buttons, as before 2.3.3.
+                width = room.Value.Width >= least ? Math.Min(wanted, room.Value.Width) : Math.Min(wanted, (int)(140 * scale.M11));
+                x = miniOnLeft ? room.Value.Left : room.Value.Right - width;
+            }
+        }
         // Fill the taskbar from top to bottom, so no gap shows above or below the strip (2.2.2).
         int height = vertical ? Math.Min((int)(48 * scale.M22), bounds.Bottom - bounds.Top) : bounds.Bottom - bounds.Top;
-        int x = vertical ? bounds.Left : miniOnLeft ? left : right - width;
         int y = vertical ? (miniOnLeft ? bounds.Top + 48 : bounds.Bottom - height - 150) : bounds.Top;
         BarRect current;
         if (GetWindowRect(handle, out current) && current.Left == x && current.Top == y &&
@@ -624,6 +708,41 @@ internal sealed partial class Dayledge : Window
             return;
         }
         SetWindowPos(handle, new IntPtr(-1), x, y, width, height, 0x0010);
+    }
+
+    private TaskbarSpace.Span?[] stripRoom; // The free part of the taskbar for the left and the right side, or null.
+    private DateTime stripRoomRead = DateTime.MinValue;
+    private bool stripRoomReading;
+    private double stripNeed = 250; // The width the strip's content asks for, set by DrawMini.
+
+    /// <summary>
+    /// Reads again, every 2 seconds, where the taskbar buttons are, away from this thread.
+    /// Apps opening and closing move the icons, and the screen size can change.
+    /// </summary>
+    private void ReadStripRoom(IntPtr bar, BarRect bounds, BarRect? tray, double scale)
+    {
+        if (stripRoomReading || DateTime.UtcNow - stripRoomRead < TimeSpan.FromSeconds(2)) return;
+        stripRoomReading = true;
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            var occupied = TaskbarSpace.Occupied(bar, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+            if (occupied == null) return null;
+            if (tray.HasValue) occupied.Add(new TaskbarSpace.Span(tray.Value.Left, tray.Value.Right));
+            int enough = (int)(100 * scale), margin = (int)(6 * scale);
+            return new[]
+            {
+                TaskbarSpace.Free(occupied, bounds.Left, bounds.Right, true, enough, margin),
+                TaskbarSpace.Free(occupied, bounds.Left, bounds.Right, false, enough, margin)
+            };
+        }).ContinueWith(read => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            stripRoomReading = false;
+            stripRoomRead = DateTime.UtcNow;
+            var found = read.IsFaulted ? null : read.Result;
+            bool changed = found == null ? stripRoom != null : stripRoom == null || !found.SequenceEqual(stripRoom);
+            stripRoom = found;
+            if (changed && mini != null) PositionMini();
+        })));
     }
 
     private void ChooseMiniSide(bool left)
@@ -652,23 +771,56 @@ internal sealed partial class Dayledge : Window
 
     private void DrawMini()
     {
-        var lines = MiniLines(DateTime.Today).ToList();
+        var lines = StripLines(DateTime.Today).ToList();
         if (miniPopup != null) miniPopup.IsOpen = false;
         miniIndex = lines.Count == 0 ? 0 : miniIndex % lines.Count;
         var bar = TaskbarColors.Current(theme);
-        miniSummary = Label(lines.Count == 0 ? "予定・To Do なし" : lines[miniIndex], 13, bar.Ink);
+        string shown = lines.Count == 0 ? StripEmptyText : settings.StripSideBySide ? string.Join(StripSeparator, lines) : lines[miniIndex];
+        miniSummary = Label(shown, 13, bar.Ink);
         miniSummary.TextTrimming = TextTrimming.CharacterEllipsis;
         var strip = new DockPanel();
-        var mark = BrandMark(22, 12);
-        mark.Margin = new Thickness(0, 0, 7, 0);
-        strip.Children.Add(mark);
-        var today = Label("今日", 12, bar.Accent, FontWeights.SemiBold);
-        today.Margin = new Thickness(0, 0, 7, 0);
-        strip.Children.Add(today);
+        if (!settings.StripNoMark)
+        {
+            var mark = BrandMark(22, 12);
+            mark.Margin = new Thickness(0, 0, 7, 0);
+            strip.Children.Add(mark);
+        }
+        if (!settings.StripNoToday)
+        {
+            var today = Label("今日", 12, bar.Accent, FontWeights.SemiBold);
+            today.Margin = new Thickness(0, 0, 7, 0);
+            strip.Children.Add(today);
+        }
+        if (settings.StripDate)
+        {
+            var date = Label(DateTime.Today.ToString("M/d（ddd）", Ja), 12, bar.Muted);
+            date.Margin = new Thickness(0, 0, 7, 0);
+            strip.Children.Add(date);
+        }
         var expand = Glyph("\uE70E", bar.Muted, 10);
         expand.Margin = new Thickness(4, 0, 0, 0);
         DockPanel.SetDock(expand, Dock.Right);
         strip.Children.Add(expand);
+        if (settings.StripCount)
+        {
+            var count = Label(StripCountText(DateTime.Today), 11, bar.Muted);
+            count.Margin = new Thickness(7, 0, 0, 0);
+            DockPanel.SetDock(count, Dock.Right);
+            strip.Children.Add(count);
+        }
+        // Measured before the text goes in: the rest of the strip, then the longest text it shows in turn.
+        strip.SetValue(System.Windows.Documents.TextElement.FontFamilyProperty, FontFamily);
+        strip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double rest = strip.DesiredSize.Width;
+        var texts = lines.Count == 0 || settings.StripSideBySide ? new[] { shown } : lines.ToArray();
+        double longest = texts.Max(text =>
+        {
+            var probe = Label(text, 13, bar.Ink);
+            probe.FontFamily = FontFamily;
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return probe.DesiredSize.Width;
+        });
+        stripNeed = Math.Ceiling(rest + longest + 6 + 8 + 4); // The button's padding, and a little room so nothing is cut.
         strip.Children.Add(miniSummary);
 
         miniPopup = new Popup { Placement = PlacementMode.Top, StaysOpen = false, AllowsTransparency = true };

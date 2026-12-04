@@ -17,6 +17,24 @@ internal sealed class AppSettings
     [DataMember] public bool KeepOnFullscreen;
     [DataMember] public bool QuitOnClose;
 
+    // Added in 2.3.3. A settings file from an older version has none of them, so each is 0 or false by default:
+    // the strip as wide as the free space allows, everything shown, one line at a time.
+    public static readonly int[] StripWidths = { 0, 250, 400, 600 }; // Most width of the strip; 0 is as wide as the free space.
+    [DataMember] public int StripWidth;
+    [DataMember] public bool StripNoMark;
+    [DataMember] public bool StripNoToday;
+    [DataMember] public bool StripNoEvents;
+    [DataMember] public bool StripNoTimes;
+    [DataMember] public bool StripNoTodos;
+    [DataMember] public bool StripNoPriority;
+    [DataMember] public bool StripSideBySide;
+    // More to show (2.3.3), all off unless chosen; "NoPast" hides the events that are over.
+    [DataMember] public bool StripDate;
+    [DataMember] public bool StripCount;
+    [DataMember] public bool StripCountdown;
+    [DataMember] public bool StripTomorrow;
+    [DataMember] public bool StripNoPast;
+
     // Not used when a saved file is read, so a saved choice is kept.
     public AppSettings() { TaskbarMode = TaskbarAlways; }
 
@@ -29,7 +47,12 @@ internal sealed class AppSettings
             using (var stream = File.OpenRead(PathIn(folder)))
             {
                 var loaded = (AppSettings)new DataContractJsonSerializer(typeof(AppSettings)).ReadObject(stream);
-                if (loaded != null && loaded.TaskbarMode >= 0 && loaded.TaskbarMode <= 2) return loaded;
+                if (loaded != null && loaded.TaskbarMode >= 0 && loaded.TaskbarMode <= 2)
+                {
+                    if (loaded.StripWidth < 0 || loaded.StripWidth >= StripWidths.Length) loaded.StripWidth = 0;
+                    if (loaded.StripNoEvents && loaded.StripNoTodos) loaded.StripNoEvents = loaded.StripNoTodos = false;
+                    return loaded;
+                }
             }
         }
         catch (Exception) { }
@@ -52,7 +75,7 @@ internal sealed class AppSettings
 
     public AppSettings Copy()
     {
-        return new AppSettings { TaskbarMode = TaskbarMode, KeepOnFullscreen = KeepOnFullscreen, QuitOnClose = QuitOnClose };
+        return (AppSettings)MemberwiseClone();
     }
 }
 
@@ -73,6 +96,7 @@ internal sealed partial class Dayledge
         }
         settings = updated;
         ApplyTaskbarMode();
+        if (mini != null) { DrawMini(); PositionMini(); }
         Draw();
     }
 
@@ -109,6 +133,45 @@ internal sealed partial class Dayledge
         SettingRow(strip, "表示する位置", "タスクバーの左側か右側を選べます。",
             new[] { "左側", "右側" }, miniOnLeft ? 0 : 1,
             value => { ChooseMiniSide(value == 0); Draw(); });
+        // 2.3.3: the strip widens into the free part of the taskbar, up to the width chosen here.
+        int widthChoice = settings.StripWidth == 0 ? 3 : settings.StripWidth - 1;
+        SettingRow(strip, "表示の広さ", "タスクバーのアイコンや通知領域と重ならない範囲で、文字の長さに合わせて広がります。ここで選んだ広さより広くはなりません。"
+            + "空きが少ないときは、表示する位置を反対側にすると広く使えることがあります。",
+            new[] { "標準", "広め", "とても広く", "空いている幅いっぱい" }, widthChoice,
+            value => ChangeSettings(s => s.StripWidth = value == 3 ? 0 : value + 1));
+        ToggleRow(strip, "表示する内容", "選んだものをタスクバーに表示します。クリックで開く今日の一覧には、すべて表示されます。",
+            new[] { "ロゴ", "「今日」", "日付", "件数" },
+            new[] { !settings.StripNoMark, !settings.StripNoToday, settings.StripDate, settings.StripCount },
+            index => ChangeSettings(s =>
+            {
+                if (index == 0) s.StripNoMark = !s.StripNoMark;
+                else if (index == 1) s.StripNoToday = !s.StripNoToday;
+                else if (index == 2) s.StripDate = !s.StripDate;
+                else s.StripCount = !s.StripCount;
+            }));
+        ToggleRow(strip, "予定と To Do", "「残り時間」は、始まるまでの時間と、いまの予定が終わるまでの時間です。予定と To Do のどちらかは表示されます。",
+            new[] { "予定", "予定の時刻", "残り時間", "終わった予定", "明日の予定", "To Do", "To Do の重要度" },
+            new[] { !settings.StripNoEvents, !settings.StripNoTimes, settings.StripCountdown, !settings.StripNoPast, settings.StripTomorrow,
+                !settings.StripNoTodos, !settings.StripNoPriority },
+            index => ChangeSettings(s =>
+            {
+                if (index == 0) s.StripNoEvents = !s.StripNoEvents;
+                else if (index == 1) s.StripNoTimes = !s.StripNoTimes;
+                else if (index == 2) s.StripCountdown = !s.StripCountdown;
+                else if (index == 3) s.StripNoPast = !s.StripNoPast;
+                else if (index == 4) s.StripTomorrow = !s.StripTomorrow;
+                else if (index == 5) s.StripNoTodos = !s.StripNoTodos;
+                else s.StripNoPriority = !s.StripNoPriority;
+                // Something is always shown: turning off the last of the two shows the other again.
+                if (s.StripNoEvents && s.StripNoTodos)
+                {
+                    if (index == 0) s.StripNoTodos = false;
+                    else s.StripNoEvents = false;
+                }
+            }));
+        SettingRow(strip, "予定や To Do が複数あるとき", "1 件ずつ 5 秒ごとに切り替えるか、広さに入るだけ並べて表示するかを選べます。",
+            new[] { "1 件ずつ切り替える", "入るだけ並べる" }, settings.StripSideBySide ? 1 : 0,
+            value => ChangeSettings(s => s.StripSideBySide = value == 1));
 
         var app = SettingsGroup("起動と終了");
         SettingRow(app, "閉じるボタン（×）", "通知領域に残すと、画面を閉じている間も Google 連携の同期とタスクバーの表示が続きます。",
@@ -172,6 +235,32 @@ internal sealed partial class Dayledge
             button.MinWidth = 76;
             System.Windows.Automation.AutomationProperties.SetName(button,
                 title + " " + options[index] + (index == selected ? "（選択中）" : ""));
+            buttons.Children.Add(button);
+        }
+        row.Children.Add(buttons);
+        group.Children.Add(row);
+    }
+
+    /// <summary>A row of buttons that are each turned on or off, unlike SettingRow where one is chosen.</summary>
+    private void ToggleRow(Panel group, string title, string description, string[] options, bool[] on, Action<int> toggle)
+    {
+        if (group.Children.Count > 0)
+            group.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(16, 0, 16, 0) });
+        var row = new StackPanel { Margin = new Thickness(16, 12, 16, 14) };
+        row.Children.Add(Label(title, 14, theme.Ink, FontWeights.SemiBold));
+        var text = Label(description, 12, theme.Muted);
+        text.TextWrapping = TextWrapping.Wrap;
+        text.Margin = new Thickness(0, 2, 0, 9);
+        row.Children.Add(text);
+        var buttons = new WrapPanel();
+        for (int index = 0; index < options.Length; index++)
+        {
+            int value = index;
+            var button = Button((on[index] ? "✓ " : "") + options[index], () => toggle(value), selected: on[index], card: true);
+            button.Margin = new Thickness(0, 0, 6, 4);
+            button.MinWidth = 76;
+            System.Windows.Automation.AutomationProperties.SetName(button,
+                title + " " + options[index] + (on[index] ? "（表示中）" : "（非表示）"));
             buttons.Children.Add(button);
         }
         row.Children.Add(buttons);
