@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -190,7 +190,7 @@ internal sealed class TaskbarColors
     }
 }
 
-internal sealed partial class Daybook : Window
+internal sealed partial class Dayledge : Window
 {
     private static readonly CultureInfo Ja = CultureInfo.GetCultureInfo("ja-JP");
     private static readonly Priority[] Priorities = { Priority.High, Priority.Normal, Priority.Low };
@@ -211,6 +211,8 @@ internal sealed partial class Daybook : Window
     private static void Main(string[] args)
     {
         bool atStartup = args.Contains("--startup");
+        // The Daybook names of the mutex, the signals and the data folder stay as they were before 2.2.3,
+        // so a running older version, the installer's closer and the saved To Do and schedule still match.
         using (var instance = new System.Threading.Mutex(false, @"Local\Daybook.ScheduleAndTodo"))
         {
             bool acquired;
@@ -234,14 +236,14 @@ internal sealed partial class Daybook : Window
             {
                 var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Daybook", "entries.json");
-                var window = new Daybook(new EntryStore(path));
+                var window = new Dayledge(new EntryStore(path));
                 window.RunWithTray(atStartup);
             }
             finally { instance.ReleaseMutex(); }
         }
     }
 
-    internal Daybook(EntryStore store)
+    internal Dayledge(EntryStore store)
     {
         this.store = store;
         try { miniOnLeft = File.Exists(store.MiniSidePath) && File.ReadAllText(store.MiniSidePath) == "Left"; }
@@ -255,7 +257,7 @@ internal sealed partial class Daybook : Window
             loadError = error.Message;
         }
         Title = "Dayledge";
-        using (var icon = typeof(Daybook).Assembly.GetManifestResourceStream("Daybook.ico"))
+        using (var icon = typeof(Dayledge).Assembly.GetManifestResourceStream("Dayledge.ico"))
         {
             if (icon != null)
                 Icon = BitmapFrame.Create(icon, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
@@ -264,10 +266,11 @@ internal sealed partial class Daybook : Window
         Height = 800;
         MinWidth = 820;
         MinHeight = 560;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen; // Until PlaceInFreeSpace finds the free space at the left.
         FontFamily = new FontFamily("Segoe UI, Yu Gothic UI, Meiryo");
         UseLayoutRounding = true;
-        SourceInitialized += (sender, args) => theme.ApplyCaption(this);
+        SourceInitialized += (sender, args) => { theme.ApplyCaption(this); PlaceInFreeSpace(); };
+        ContentRendered += (sender, args) => FitFrameOnce();
         SystemEvents.UserPreferenceChanged += PreferencesChanged;
         SystemParameters.StaticPropertyChanged += SystemParametersChanged;
         Closed += (sender, args) =>
@@ -283,7 +286,7 @@ internal sealed partial class Daybook : Window
     {
         var app = new Application();
         app.SessionEnding += (sender, args) => closeAllowed = true; // Never hold up a Windows shutdown.
-        using (var stream = typeof(Daybook).Assembly.GetManifestResourceStream("Daybook.ico"))
+        using (var stream = typeof(Dayledge).Assembly.GetManifestResourceStream("Dayledge.ico"))
         {
             if (stream == null)
             {
@@ -367,6 +370,7 @@ internal sealed partial class Daybook : Window
                 if (settings.TaskbarMode == AppSettings.TaskbarAlways) Dispatcher.BeginInvoke(new Action(ApplyTaskbarMode));
                 tray.Visible = true;
                 OfferSetupGuide();
+                OfferWhatsNew();
                 // An update writes the startup entry again, so keep the choice to turn it off.
                 if (File.Exists(AutoStartOffPath))
                     try { SetAutoStart(false); } catch (Exception) { }
@@ -388,6 +392,7 @@ internal sealed partial class Daybook : Window
         }
     }
 
+    // Kept from Daybook: DayledgeCloser.cs signals Quit by this name, also for versions before 2.2.3.
     private const string ShowSignal = @"Local\Daybook.Show";
     private const string QuitSignal = @"Local\Daybook.Quit";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -414,7 +419,7 @@ internal sealed partial class Daybook : Window
         {
             using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                run.SetValue("Dayledge", "\"" + typeof(Daybook).Assembly.Location + "\" --startup");
+                run.SetValue("Dayledge", "\"" + typeof(Dayledge).Assembly.Location + "\" --startup");
                 run.DeleteValue(LegacyRunName, false);
             }
             using (var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
@@ -819,6 +824,7 @@ internal sealed partial class Daybook : Window
     private void Draw()
     {
         if (guide != null) { DrawGuide(); return; }
+        if (tour != null) { DrawWhatsNew(); return; }
         double offset = scroll == null ? 0 : scroll.VerticalOffset;
         shell = new Grid { Background = theme.Canvas };
         shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });

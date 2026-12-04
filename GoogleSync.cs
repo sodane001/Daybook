@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -305,6 +305,7 @@ internal sealed class GoogleDrive
     internal static string ApiUrl = "https://www.googleapis.com";
     internal static Action<string> OpenBrowser = url => Process.Start(url);
 
+    // Kept from Daybook: other PCs, older versions and Dayledge Web (sync.js) read and write these names.
     private const string Prefix = "daybook-sync-";
     private readonly GoogleClient client;
     private readonly Dictionary<string, KeyValuePair<string, SyncFile>> cache = new Dictionary<string, KeyValuePair<string, SyncFile>>();
@@ -612,7 +613,7 @@ p { margin: 0 } .close { margin-top: 28px; padding-top: 20px; border-top: 1px so
             Call("PATCH", "/upload/drive/v3/files/" + Uri.EscapeDataString(own.Id) + "?uploadType=media", "application/json", data);
             return;
         }
-        string boundary = "daybook" + Guid.NewGuid().ToString("N");
+        string boundary = "dayledge" + Guid.NewGuid().ToString("N");
         var body = new List<byte>(Encoding.UTF8.GetBytes("--" + boundary +
             "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"" + Name(device) +
             "\",\"parents\":[\"appDataFolder\"]}\r\n--" + boundary + "\r\nContent-Type: application/json\r\n\r\n"));

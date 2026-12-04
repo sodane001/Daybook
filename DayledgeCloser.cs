@@ -8,7 +8,7 @@ using System.Threading;
 /// Run by the installer before files are replaced: ends the installed Dayledge (formerly Daybook) of this user,
 /// so an update never leaves the old version running in the notification area.
 /// </summary>
-internal static class DaybookCloser
+internal static class DayledgeCloser
 {
     private static int Main(string[] args)
     {

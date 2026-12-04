@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 
 // The Google page and the sync schedule. Everything here runs on the UI thread except Task.Run bodies.
-internal sealed partial class Daybook
+internal sealed partial class Dayledge
 {
     internal const string PrivacyUrl = "https://sodane001.pages.dev/daybook-privacy";
     internal const string TermsUrl = "https://sodane001.pages.dev/daybook-terms";

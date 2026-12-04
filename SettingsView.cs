@@ -56,7 +56,7 @@ internal sealed class AppSettings
     }
 }
 
-internal sealed partial class Daybook
+internal sealed partial class Dayledge
 {
     private const int SettingsPage = 5;
     private AppSettings settings;
@@ -130,6 +130,16 @@ internal sealed partial class Daybook
         place.TextWrapping = TextWrapping.Wrap;
         place.Margin = new Thickness(16, 12, 16, 14);
         data.Children.Add(place);
+
+        var about = SettingsGroup("Dayledge について");
+        var aboutRow = new DockPanel { Margin = new Thickness(16, 12, 16, 14), LastChildFill = false };
+        var version = Label("バージョン " + AppVersion.ToString(3), 13, theme.Muted);
+        version.VerticalAlignment = VerticalAlignment.Center;
+        aboutRow.Children.Add(version);
+        var whatsNew = Button("このバージョンの新しいところを見る", ShowWhatsNew, card: true);
+        DockPanel.SetDock(whatsNew, Dock.Right);
+        aboutRow.Children.Add(whatsNew);
+        about.Children.Add(aboutRow);
     }
 
     private StackPanel SettingsGroup(string title)

@@ -9,7 +9,7 @@ using System.Windows.Media;
 /// The guide shown the first time Dayledge opens (2.2.2): a few pages, inside the main window, that choose the settings of this PC.
 /// It appears while no settings file exists, and finishing or skipping it writes one, so it is shown only once.
 /// </summary>
-internal sealed partial class Daybook
+internal sealed partial class Dayledge
 {
     private const int GuidePages = 4;
 

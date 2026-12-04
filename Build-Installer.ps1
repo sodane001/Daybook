@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.3.0')
+﻿param([string] $Version = '2.3.1')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -21,14 +21,14 @@ if ($Version -eq '1.0.0') {
 }
 # MSI needs three parts: 1.0.1 to 1.0.9 were the releases called 1.01 to 1.09.
 $displayVersion = if ($parts[0] -eq 1 -and $parts[1] -eq 0 -and $parts[2] -gt 0 -and $parts[2] -lt 10) { '1.0' + $parts[2] } else { $Version }
-$upgradeRows = @("$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYBOOK")
+$upgradeRows = @("$upgradeCode||$replacementCeiling||$replacementFlags||OLDERDAYLEDGE")
 if ([version] $Version -gt [version] '1.0.0' -and [version] $Version -lt [version] '1.1.0') {
     # Development builds used 1.1.0 to 1.2.1 before the numbering returned to 1.0.x. Replace those too.
-    $upgradeRows += "$upgradeCode|1.1.0|1.2.1||768||OLDERDAYBOOK"
-    $upgradeRows += "$upgradeCode|$Version|1.1.0||2||NEWERDAYBOOK"
-    $upgradeRows += "$upgradeCode|1.2.1|||2||NEWERDAYBOOK"
+    $upgradeRows += "$upgradeCode|1.1.0|1.2.1||768||OLDERDAYLEDGE"
+    $upgradeRows += "$upgradeCode|$Version|1.1.0||2||NEWERDAYLEDGE"
+    $upgradeRows += "$upgradeCode|1.2.1|||2||NEWERDAYLEDGE"
 }
-else { $upgradeRows += "$upgradeCode|$replacementCeiling|||2||NEWERDAYBOOK" }
+else { $upgradeRows += "$upgradeCode|$replacementCeiling|||2||NEWERDAYLEDGE" }
 $upgradeRows = $upgradeRows -join "`r`n"
 $hasher = [Security.Cryptography.SHA256]::Create()
 try {
@@ -40,11 +40,11 @@ finally {
 }
 $packageCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $output = Join-Path $PSScriptRoot 'DayledgeSetup.msi'
-$stage = Join-Path $env:TEMP ('DaybookSetup-' + [guid]::NewGuid().ToString('N'))
-$exe = Join-Path $stage 'Daybook.exe'
-$cab = Join-Path $stage 'Daybook.cab'
-$msi = Join-Path $stage 'DaybookSetup.msi'
-$icon = Join-Path $PSScriptRoot 'Daybook.ico'
+$stage = Join-Path $env:TEMP ('DayledgeSetup-' + [guid]::NewGuid().ToString('N'))
+$exe = Join-Path $stage 'Dayledge.exe'
+$cab = Join-Path $stage 'Dayledge.cab'
+$msi = Join-Path $stage 'DayledgeSetup.msi'
+$icon = Join-Path $PSScriptRoot 'Dayledge.ico'
 $japanese = [Text.Encoding]::GetEncoding(932, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
 
 Add-Type -TypeDefinition @'
@@ -53,11 +53,11 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public sealed class DaybookMsi : IDisposable
+public sealed class DayledgeMsi : IDisposable
 {
     private uint database;
 
-    public DaybookMsi(string path)
+    public DayledgeMsi(string path)
     {
         Check(MsiOpenDatabase(path, new IntPtr(3), out database), "Open database");
     }
@@ -94,8 +94,8 @@ public sealed class DaybookMsi : IDisposable
         {
             SetSummary(summary, 1, 2, 932, null);
             SetSummary(summary, 2, 30, 0, "Installation Database");
-            SetSummary(summary, 3, 30, 0, "Daybook");
-            SetSummary(summary, 4, 30, 0, "Daybook");
+            SetSummary(summary, 3, 30, 0, "Dayledge");
+            SetSummary(summary, 4, 30, 0, "Dayledge");
             SetSummary(summary, 7, 30, 0, "Intel;1041");
             SetSummary(summary, 9, 30, 0, packageCode);
             SetSummary(summary, 14, 3, 500, null);
@@ -179,10 +179,10 @@ function Add-Table([string] $Name, [string] $Contents) {
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     & (Join-Path $PSScriptRoot 'Build.ps1') -OutputPath $exe -Version $Version
-    if ($LASTEXITCODE -ne 0) { throw 'Daybook compilation failed.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Dayledge compilation failed.' }
     & (Join-Path $env:WINDIR 'System32\makecab.exe') /D CompressionType=MSZIP $exe $cab | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cabinet creation failed.' }
-    $database = [DaybookMsi]::new($msi)
+    $database = [DayledgeMsi]::new($msi)
     try {
         [IO.File]::WriteAllText((Join-Path $stage '_ForceCodepage.idt'), "`r`n`r`n932`t_ForceCodepage`r`n", [Text.Encoding]::ASCII)
         $database.Import($stage, '_ForceCodepage.idt')
@@ -198,10 +198,10 @@ UpgradeCode|$upgradeCode
 Manufacturer|Dayledge
 ProductLanguage|1041
 ARPNOMODIFY|1
-ARPPRODUCTICON|Daybook.ico
+ARPPRODUCTICON|Dayledge.ico
 DefaultUIFont|BodyText
 REINSTALLMODE|amus
-SecureCustomProperties|OLDERDAYBOOK;NEWERDAYBOOK
+SecureCustomProperties|OLDERDAYLEDGE;NEWERDAYLEDGE
 "@
 
         Add-Table 'Directory' @'
@@ -226,14 +226,14 @@ MainFeature||Dayledge|To Do・予定管理|1|1|INSTALLDIR|0
 Component|ComponentId|Directory_|Attributes|Condition|KeyPath
 s72|S38|s72|i2|S255|S72
 Component|Component
-DaybookFiles|{7ED7C3C9-09E0-4DD9-9027-2FADFF4B648A}|INSTALLDIR|4||InstallMarker
+DayledgeFiles|{7ED7C3C9-09E0-4DD9-9027-2FADFF4B648A}|INSTALLDIR|4||InstallMarker
 '@
 
         Add-Table 'FeatureComponents' @'
 Feature_|Component_
 s38|s72
 FeatureComponents|Feature_|Component_
-MainFeature|DaybookFiles
+MainFeature|DayledgeFiles
 '@
 
         $size = (Get-Item -LiteralPath $exe).Length
@@ -241,37 +241,38 @@ MainFeature|DaybookFiles
 File|Component_|FileName|FileSize|Version|Language|Attributes|Sequence
 s72|s72|l255|i4|S72|S20|I2|i2
 File|File
-Daybook.exe|DaybookFiles|Dayledge.exe|$size|${Version}.0||16384|1
+Dayledge.exe|DayledgeFiles|Dayledge.exe|$size|${Version}.0||16384|1
 "@
 
         Add-Table 'Media' @'
 DiskId|LastSequence|DiskPrompt|Cabinet|VolumeLabel|Source
 i2|i2|L64|S255|S32|S72
 Media|DiskId
-1|1||#Daybook.cab||
+1|1||#Dayledge.cab||
 '@
-        $database.AddStream('_Streams', 'Daybook.cab', $cab)
+        $database.AddStream('_Streams', 'Dayledge.cab', $cab)
 
+        # The InstallMarker key keeps its Daybook name: it is the key path of this component since before 2.2.3.
         Add-Table 'Registry' @'
 Registry|Root|Key|Name|Value|Component_
 s72|i2|l255|L255|L0|s72
 Registry|Registry
-InstallMarker|1|Software\Daybook\Installer|Installed|#1|DaybookFiles
-AutoStart|1|Software\Microsoft\Windows\CurrentVersion\Run|Dayledge|"[#Daybook.exe]" --startup|DaybookFiles
+InstallMarker|1|Software\Daybook\Installer|Installed|#1|DayledgeFiles
+AutoStart|1|Software\Microsoft\Windows\CurrentVersion\Run|Dayledge|"[#Dayledge.exe]" --startup|DayledgeFiles
 '@
 
         Add-Table 'Shortcut' @'
 Shortcut|Directory_|Name|Component_|Target|Arguments|Description|Hotkey|Icon_|IconIndex|ShowCmd|WkDir
 s72|s72|l128|s72|s72|L255|L255|I2|S72|I2|I2|S72
 Shortcut|Shortcut
-StartDaybook|ProgramMenuFolder|Dayledge|DaybookFiles|[#Daybook.exe]||To Do・予定管理||Daybook.ico|0|1|INSTALLDIR
+StartDayledge|ProgramMenuFolder|Dayledge|DayledgeFiles|[#Dayledge.exe]||To Do・予定管理||Dayledge.ico|0|1|INSTALLDIR
 '@
 
         Add-Table 'RemoveFile' @'
 FileKey|Component_|FileName|DirProperty|InstallMode
 s72|s72|L255|s72|i2
 RemoveFile|FileKey
-RemoveEmptyInstallFolder|DaybookFiles||INSTALLDIR|2
+RemoveEmptyInstallFolder|DayledgeFiles||INSTALLDIR|2
 '@
 
         Add-Table 'Icon' @'
@@ -279,7 +280,7 @@ Name|Data
 s72|v0
 Icon|Name
 '@
-        $database.AddStream('Icon', 'Daybook.ico', $icon)
+        $database.AddStream('Icon', 'Dayledge.ico', $icon)
 
         Add-Table 'Binary' @'
 Name|Data
@@ -314,18 +315,18 @@ Binary|Name
         }
         $database.AddStream('Binary', 'SetupBanner', $bannerPath)
 
-        # Ends the installed Daybook before its files are replaced.
-        $closer = Join-Path $stage 'DaybookCloser.exe'
-        & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /optimize+ /codepage:65001 ('/out:' + $closer) (Join-Path $PSScriptRoot 'DaybookCloser.cs')
+        # Ends the installed Dayledge (or Daybook) before its files are replaced.
+        $closer = Join-Path $stage 'DayledgeCloser.exe'
+        & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /optimize+ /codepage:65001 ('/out:' + $closer) (Join-Path $PSScriptRoot 'DayledgeCloser.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Closer compilation failed.' }
-        $database.AddStream('Binary', 'DaybookCloser', $closer)
+        $database.AddStream('Binary', 'DayledgeCloser', $closer)
 
         Add-Table 'CustomAction' @'
 Action|Type|Source|Target
 s72|i2|S72|S255
 CustomAction|Action
-CloseDaybook|66|DaybookCloser|
-LaunchDaybook|210|Daybook.exe|
+CloseDayledge|66|DayledgeCloser|
+LaunchDayledge|210|Dayledge.exe|
 '@
 
         Add-Table 'Upgrade' @"
@@ -340,7 +341,7 @@ Condition|Description
 s255|l255
 LaunchCondition|Condition
 Installed OR NOT ALLUSERS|現在のユーザー向けにインストールしてください。
-Installed OR NOT NEWERDAYBOOK|より新しいバージョンの Dayledge がインストールされています。
+Installed OR NOT NEWERDAYLEDGE|より新しいバージョンの Dayledge がインストールされています。
 '@
 
         Add-Table 'InstallExecuteSequence' @'
@@ -352,10 +353,10 @@ LaunchConditions||100
 CostInitialize||800
 FileCost||900
 CostFinalize||1000
-CloseDaybook|UILevel < 5|1390
+CloseDayledge|UILevel < 5|1390
 InstallValidate||1400
 InstallInitialize||1500
-RemoveExistingProducts|OLDERDAYBOOK|1510
+RemoveExistingProducts|OLDERDAYLEDGE|1510
 ProcessComponents||1600
 UnpublishFeatures||1800
 RemoveRegistryValues||2600
@@ -382,7 +383,7 @@ FileCost||900
 CostFinalize||1000
 Ready|NOT Installed|1200
 Progress||1250
-CloseDaybook||1260
+CloseDayledge||1260
 ExecuteAction||1300
 Complete||-1
 Failed||-3
@@ -449,7 +450,7 @@ Ready|CancelButton|EndDialog|Exit|1|1
 Progress|CancelButton|SpawnDialog|ConfirmCancel|1|1
 ConfirmCancel|ContinueButton|EndDialog|Return|1|1
 ConfirmCancel|StopButton|EndDialog|Exit|1|1
-Complete|FinishButton|DoAction|LaunchDaybook|NOT (REMOVE="ALL")|1
+Complete|FinishButton|DoAction|LaunchDayledge|NOT (REMOVE="ALL")|1
 Complete|FinishButton|EndDialog|Return|1|2
 Failed|CloseButton|EndDialog|Return|1|1
 '@
@@ -458,8 +459,8 @@ Failed|CloseButton|EndDialog|Return|1|1
 Dialog_|Control_|Action|Condition
 s72|s50|s50|s255
 ControlCondition|Dialog_|Control_|Action|Condition
-Ready|Body|Hide|OLDERDAYBOOK
-Ready|ReplaceBody|Show|OLDERDAYBOOK
+Ready|Body|Hide|OLDERDAYLEDGE
+Ready|ReplaceBody|Show|OLDERDAYLEDGE
 Complete|Heading|Hide|REMOVE="ALL"
 Complete|Body|Hide|REMOVE="ALL"
 Complete|RemovalHeading|Show|REMOVE="ALL"
@@ -485,7 +486,7 @@ finally {
     $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
     $resolved = (Resolve-Path -LiteralPath $stage).ProviderPath
     if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
-        (Split-Path -Leaf $resolved).StartsWith('DaybookSetup-', [StringComparison]::Ordinal)) {
+        (Split-Path -Leaf $resolved).StartsWith('DayledgeSetup-', [StringComparison]::Ordinal)) {
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }

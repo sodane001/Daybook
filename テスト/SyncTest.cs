@@ -55,7 +55,7 @@ internal static class SyncTest
                     uploads++;
                     if (method == "POST")
                     {
-                        var m = Regex.Match(text, "\"name\":\"([^\"]+)\",\"parents\":\\[\"appDataFolder\"\\].*?application/json\r\n\r\n(.*)\r\n--daybook", RegexOptions.Singleline);
+                        var m = Regex.Match(text, "\"name\":\"([^\"]+)\",\"parents\":\\[\"appDataFolder\"\\].*?application/json\r\n\r\n(.*)\r\n--dayledge", RegexOptions.Singleline);
                         files[account + "/f" + (++next)] = new KeyValuePair<string, byte[]>(m.Groups[1].Value, Encoding.UTF8.GetBytes(m.Groups[2].Value));
                         reply = Encoding.UTF8.GetBytes("{}");
                     }
@@ -92,13 +92,13 @@ internal static class SyncTest
         until.Stop();
         if (t.IsFaulted) throw t.Exception;
     }
-    static void Today(Daybook d)
+    static void Today(Dayledge d)
     {
         var keep = E(d);
         Func<string, int, Priority, bool, Entry> t = (n, day, p, done) => new Entry { Id = Guid.NewGuid(), Title = n, Date = day == 99 ? (DateTime?)null : DateTime.Today.AddDays(day), Priority = p, Done = done };
         Func<Entry[], List<string>> show = list =>
         {
-            Set(d, "entries", list.ToList()); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+            Set(d, "entries", list.ToList()); Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
             var texts = new List<string>(); Action<DependencyObject> walk = null;
             walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) texts.Add(l.Text); foreach (var c in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(c); };
             walk((DependencyObject)d.Content); return texts;
@@ -116,24 +116,24 @@ internal static class SyncTest
         Check(show(new Entry[0]).Contains("未完了の To Do はありません。"), "no data: empty message");
         r = show(new[] { new Entry { Id = Guid.NewGuid(), Title = "event", Date = DateTime.Today.AddDays(2), IsEvent = true } });
         Check(!r.Contains("event"), "events are not listed as to-dos");
-        Set(d, "entries", keep); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "entries", keep); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
     }
-    static void Schedule(Daybook d)
+    static void Schedule(Dayledge d)
     {
         var keep = E(d);
         Func<string, string, string, Entry> ev = (n, s, e) => new Entry { Id = Guid.NewGuid(), Title = n, Date = DateTime.Today, IsEvent = true, Time = s, EndTime = e };
         var a = ev("A", "10:00", "11:00"); var b = ev("B", "10:30", "12:00"); var c = ev("C", "13:00", null); var z = ev("Z", "14:00", "13:00");
-        var r = Daybook.Arrange(new[] { c, b, a, z }).ToDictionary(x => x.Item1.Title);
+        var r = Dayledge.Arrange(new[] { c, b, a, z }).ToDictionary(x => x.Item1.Title);
         Check(r["A"].Item4 == 0 && r["B"].Item4 == 1 && r["A"].Item5 == 2 && r["B"].Item5 == 2, "overlapping events side by side");
         Check(r["C"].Item4 == 0 && r["C"].Item5 == 1 && r["C"].Item3 == 13 * 60 + 30, "no end time: short block alone");
         Check(r["Z"].Item3 == 14 * 60 + 30, "end before start: treated as no end");
         var d1 = ev("D", "10:00", "11:00"); var d2 = ev("E", "11:00", "12:00");
-        Check(Daybook.Arrange(new[] { d1, d2 }).All(x => x.Item5 == 1), "back to back: full width");
-        Check(Daybook.BusyMinutes(new[] { a, b, c }) == 120, "busy time counts overlap once");
-        Check(Daybook.TimeRange(a) == "10:00–11:00" && Daybook.TimeRange(c) == "13:00" && Daybook.TimeRange(ev("F", "", null)) == "終日", "time range text");
+        Check(Dayledge.Arrange(new[] { d1, d2 }).All(x => x.Item5 == 1), "back to back: full width");
+        Check(Dayledge.BusyMinutes(new[] { a, b, c }) == 120, "busy time counts overlap once");
+        Check(Dayledge.TimeRange(a) == "10:00–11:00" && Dayledge.TimeRange(c) == "13:00" && Dayledge.TimeRange(ev("F", "", null)) == "終日", "time range text");
         Func<List<string>> texts = () =>
         {
-            typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+            typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
             var list = new List<string>(); Action<DependencyObject> walk = null;
             walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) list.Add(l.Text); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
             walk((DependencyObject)d.Content); return list;
@@ -161,16 +161,16 @@ internal static class SyncTest
         Check(mine[a.Id].Entry.EndTime == null, "a newer change still wins");
         var known = new[] { new SyncRecord { Id = a.Id, Stamp = 5, Entry = old } };
         Check(SyncMerge.Detect(known, new List<Entry> { a })[a.Id].Stamp > 5, "end time edit is detected");
-        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
     }
-    static List<string> Texts(Daybook d)
+    static List<string> Texts(Dayledge d)
     {
-        typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
         var list = new List<string>(); Action<DependencyObject> walk = null;
         walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) list.Add(l.Text); var c = x as System.Windows.Controls.ContentControl; if (c != null && c.Content is string) list.Add((string)c.Content); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
         walk((DependencyObject)d.Content); return list;
     }
-    static void Click(Daybook d, string name)
+    static void Click(Dayledge d, string name)
     {
         System.Windows.Controls.Button found = null; Action<DependencyObject> walk = null;
         walk = x => { var b = x as System.Windows.Controls.Button; if (b != null && System.Windows.Automation.AutomationProperties.GetName(b) == name) found = b; foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
@@ -178,7 +178,7 @@ internal static class SyncTest
         if (found == null) throw new Exception("no button " + name);
         found.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     }
-    static void Settings(Daybook d)
+    static void Settings(Dayledge d)
     {
         var keep = E(d); var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
         Set(d, "page", 5); var t = Texts(d);
@@ -215,7 +215,7 @@ internal static class SyncTest
         SyncMerge.Merge(mine, new[] { new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = old } });
         Check(mine[hidden.Id].Entry.NotInSchedule, "older version does not erase calendar only");
         Check(SyncMerge.Detect(new[] { new SyncRecord { Id = hidden.Id, Stamp = 7, Entry = old } }, new List<Entry> { hidden })[hidden.Id].Stamp > 7, "calendar only change is detected");
-        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
     }
     static List<System.Windows.Controls.Button> Buttons(Window w)
     {
@@ -241,7 +241,7 @@ internal static class SyncTest
         var r = new RenderTargetBitmap(1000, 760, 96, 96, PixelFormats.Pbgra32); r.Render(v);
         var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(file)) p.Save(s);
     }
-    static void Guide(Daybook d, string shots)
+    static void Guide(Dayledge d, string shots)
     {
         var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
         var keepSettings = Get(d, "settings"); var keepLeft = Get(d, "miniOnLeft");
@@ -256,7 +256,7 @@ internal static class SyncTest
         Press(d, "表示するとき 表示しない"); t = WinTexts(d); Check(t.Contains("タスクバーには表示しません。"), "guide: preview follows the choice");
         Press(d, "表示するとき 最小化したとき"); Press(d, "表示する位置 左側"); Press(d, "全画面表示のとき 隠さない");
         Check(!File.Exists(AppSettings.PathIn(folder)) && !(bool)Get(d, "miniOnLeft"), "guide: nothing saved before finishing");
-        typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null); t = WinTexts(d); Check(t.Contains("2 / 4"), "guide: stays on redraw");
+        typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null); t = WinTexts(d); Check(t.Contains("2 / 4"), "guide: stays on redraw");
         Press(d, "次へ"); t = WinTexts(d);
         Check(t.Contains("起動と終了") && t.Contains("3 / 4"), "guide: start and close page");
         Press(d, "閉じるボタン（×） 終了する");
@@ -276,28 +276,28 @@ internal static class SyncTest
         var bar = TaskbarColors.Current((Theme)Get(d, "theme")); Check(bar.Ink != null && bar.Rest != null, "taskbar colours");
         File.Delete(AppSettings.PathIn(folder)); Set(d, "settings", keepSettings); Set(d, "miniOnLeft", keepLeft);
         var side = (string)typeof(EntryStore).GetProperty("MiniSidePath", Any).GetValue(Get(d, "store")); if (File.Exists(side)) File.Delete(side);
-        Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
     }
     static string shotDir;
     static void EditorShot(Window w) { var v = (FrameworkElement)w.Content; var r = new RenderTargetBitmap((int)v.ActualWidth + 46, (int)v.ActualHeight + 46, 96, 96, PixelFormats.Pbgra32); r.Render(v); var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(shotDir + "\\editor.png")) p.Save(s); }
-    static void Durations(Daybook d)
+    static void Durations(Dayledge d)
     {
-        Check(Daybook.DurationOf("10:00", "11:30") == 90 && Daybook.DurationOf("10:00", "") == null && Daybook.DurationOf("10:00", "09:00") == null, "duration from times");
-        Check(Daybook.EndAfter("10:00", 45) == "10:45" && Daybook.EndAfter("23:30", 60) == "23:59" && Daybook.EndAfter("", 30) == "", "end from duration");
-        Check(Daybook.DurationText(45) == "45分" && Daybook.DurationText(90) == "1時間30分" && Daybook.DurationText(120) == "2時間", "duration text");
+        Check(Dayledge.DurationOf("10:00", "11:30") == 90 && Dayledge.DurationOf("10:00", "") == null && Dayledge.DurationOf("10:00", "09:00") == null, "duration from times");
+        Check(Dayledge.EndAfter("10:00", 45) == "10:45" && Dayledge.EndAfter("23:30", 60) == "23:59" && Dayledge.EndAfter("", 30) == "", "end from duration");
+        Check(Dayledge.DurationText(45) == "45分" && Dayledge.DurationText(90) == "1時間30分" && Dayledge.DurationText(120) == "2時間", "duration text");
         // The editor: end and length follow each other.
         var ev = new Entry { Id = Guid.NewGuid(), Title = "dur", Date = DateTime.Today, IsEvent = true, Time = "10:00", EndTime = "11:00" };
         var w = new Window(); Entry got = null;
-        w.Content = typeof(Daybook).GetMethod("EditorContent", Any).Invoke(d, new object[] { w, ev, true, DateTime.Today, (Action<Entry>)(x => got = x), null, null });
+        w.Content = typeof(Dayledge).GetMethod("EditorContent", Any).Invoke(d, new object[] { w, ev, true, DateTime.Today, (Action<Entry>)(x => got = x), null, null });
         w.Background = Brushes.Black; w.Width = 444; w.SizeToContent = SizeToContent.Height; w.Show(); EditorShot(w); var t = WinTexts(w); Check(t.Contains("所要時間") && t.Contains("1時間") && t.Contains("11:00"), "editor shows end and duration");
         Press(w, "所要時間 30分"); t = WinTexts(w); Check(t.Contains("10:30") && t.Contains("30分"), "duration sets the end");
         Press(w, "保存"); Check(got != null && got.EndTime == "10:30", "saved end from duration");
         Press(w, "所要時間 なし"); got = null; Press(w, "保存"); Check(got != null && got.EndTime == null, "no duration: no end");
         // Drag: top, bottom, move; rounded to 5 minutes, kept within the day.
         Func<Tuple<int, int>, string> s = x => x.Item1 + "-" + x.Item2;
-        Check(s(Daybook.DragTimes(2, 600, 660, 31)) == "630-660" && s(Daybook.DragTimes(2, 600, 660, 200)) == "655-660" && s(Daybook.DragTimes(2, 30, 60, -100)) == "0-60", "drag top edge");
-        Check(s(Daybook.DragTimes(3, 600, 660, 14)) == "600-675" && s(Daybook.DragTimes(3, 600, 660, -200)) == "600-605" && s(Daybook.DragTimes(3, 1400, 1430, 100)) == "1400-1439", "drag bottom edge");
-        Check(s(Daybook.DragTimes(4, 600, 660, 62)) == "660-720" && s(Daybook.DragTimes(4, 600, 660, -1000)) == "0-60" && s(Daybook.DragTimes(4, 600, 660, 2000)) == "1379-1439", "move keeps the length");
+        Check(s(Dayledge.DragTimes(2, 600, 660, 31)) == "630-660" && s(Dayledge.DragTimes(2, 600, 660, 200)) == "655-660" && s(Dayledge.DragTimes(2, 30, 60, -100)) == "0-60", "drag top edge");
+        Check(s(Dayledge.DragTimes(3, 600, 660, 14)) == "600-675" && s(Dayledge.DragTimes(3, 600, 660, -200)) == "600-605" && s(Dayledge.DragTimes(3, 1400, 1430, 100)) == "1400-1439", "drag bottom edge");
+        Check(s(Dayledge.DragTimes(4, 600, 660, 62)) == "660-720" && s(Dayledge.DragTimes(4, 600, 660, -1000)) == "0-60" && s(Dayledge.DragTimes(4, 600, 660, 2000)) == "1379-1439", "move keeps the length");
         w.Close();
         // Each event in the schedule shows its length (2.2.3).
         var keep = E(d);
@@ -306,11 +306,11 @@ internal static class SyncTest
         Set(d, "entries", new List<Entry> { ev, shortEv, openEv }); Set(d, "scheduleDay", DateTime.Today); Set(d, "page", 4);
         var st = Texts(d);
         Check(st.Contains("10:00–11:00（1時間）") && st.Any(x => x.StartsWith("13:00–13:30（30分）")) && st.Any(x => x.StartsWith("15:00  open")), "schedule shows each length: " + string.Join("|", st.Where(x => x.Contains(":"))));
-        Set(d, "entries", keep); Set(d, "page", 0); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
-    }    static void Links(Daybook d, string state)
+        Set(d, "entries", keep); Set(d, "page", 0); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
+    }    static void Links(Dayledge d, string state)
     {
         var opened = new List<string>(); var keep = GoogleDrive.OpenBrowser;
-        Set(d, "page", 3); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "page", 3); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
         var found = new Dictionary<string, System.Windows.Controls.Button>();
         Action<DependencyObject> walk = null;
         walk = x => { var b = x as System.Windows.Controls.Button; if (b != null) found[System.Windows.Automation.AutomationProperties.GetName(b)] = b; foreach (var c in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(c); };
@@ -323,27 +323,27 @@ internal static class SyncTest
         click("利用規約をブラウザーで開く"); Check(Err(d).Contains("daybook-terms"), "browser failure is shown: " + state);
         GoogleDrive.OpenBrowser = keep; Set(d, "syncError", null); Set(d, "page", 0);
     }
-    static object Get(Daybook d, string n) { return typeof(Daybook).GetField(n, Any).GetValue(d); }
-    static void Set(Daybook d, string n, object v) { typeof(Daybook).GetField(n, Any).SetValue(d, v); }
-    static List<Entry> E(Daybook d) { return (List<Entry>)Get(d, "entries"); }
-    static bool Save(Daybook d, List<Entry> e) { return (bool)typeof(Daybook).GetMethod("Save", Any).Invoke(d, new object[] { e, d }); }
-    static void Add(Daybook d, string t) { Save(d, E(d).Concat(new[] { new Entry { Id = Guid.NewGuid(), Title = t, Date = DateTime.Today, IsEvent = true, Time = "10:30", Notes = "メモ" } }).ToList()); }
-    static void Put(Daybook d, string from, string to) { Save(d, E(d).Select(x => x.Title == from ? new Entry { Id = x.Id, Title = to, Date = x.Date, IsEvent = x.IsEvent, Time = x.Time, Notes = x.Notes } : x).ToList()); }
-    static void Del(Daybook d, string t) { Save(d, E(d).Where(x => x.Title != t).ToList()); }
-    static string T(Daybook d) { return string.Join(",", E(d).Select(x => x.Title).OrderBy(x => x, StringComparer.Ordinal)); }
-    static bool Sync(Daybook d) { return Wait(d.SyncAsync()); }
-    static void Both(Daybook a, Daybook b) { Sync(a); Sync(b); Sync(a); }
-    static string Err(Daybook d) { return (string)Get(d, "syncError"); }
-    static Daybook Open(string dir)
+    static object Get(Dayledge d, string n) { return typeof(Dayledge).GetField(n, Any).GetValue(d); }
+    static void Set(Dayledge d, string n, object v) { typeof(Dayledge).GetField(n, Any).SetValue(d, v); }
+    static List<Entry> E(Dayledge d) { return (List<Entry>)Get(d, "entries"); }
+    static bool Save(Dayledge d, List<Entry> e) { return (bool)typeof(Dayledge).GetMethod("Save", Any).Invoke(d, new object[] { e, d }); }
+    static void Add(Dayledge d, string t) { Save(d, E(d).Concat(new[] { new Entry { Id = Guid.NewGuid(), Title = t, Date = DateTime.Today, IsEvent = true, Time = "10:30", Notes = "メモ" } }).ToList()); }
+    static void Put(Dayledge d, string from, string to) { Save(d, E(d).Select(x => x.Title == from ? new Entry { Id = x.Id, Title = to, Date = x.Date, IsEvent = x.IsEvent, Time = x.Time, Notes = x.Notes } : x).ToList()); }
+    static void Del(Dayledge d, string t) { Save(d, E(d).Where(x => x.Title != t).ToList()); }
+    static string T(Dayledge d) { return string.Join(",", E(d).Select(x => x.Title).OrderBy(x => x, StringComparer.Ordinal)); }
+    static bool Sync(Dayledge d) { return Wait(d.SyncAsync()); }
+    static void Both(Dayledge a, Dayledge b) { Sync(a); Sync(b); Sync(a); }
+    static string Err(Dayledge d) { return (string)Get(d, "syncError"); }
+    static Dayledge Open(string dir)
     {
-        var d = new Daybook(new EntryStore(Path.Combine(dir, "entries.json")));
+        var d = new Dayledge(new EntryStore(Path.Combine(dir, "entries.json")));
         d.googleClient = new GoogleClient { Id = "test-id", Secret = "test" };
         d.confirmGoogle = s => true;
         return d;
     }
-    static void Shot(Daybook d, string file)
+    static void Shot(Dayledge d, string file)
     {
-        Set(d, "page", 3); typeof(Daybook).GetMethod("Draw", Any).Invoke(d, null);
+        Set(d, "page", 3); typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null);
         var v = (FrameworkElement)d.Content; v.Measure(new Size(1000, 620)); v.Arrange(new Rect(0, 0, 1000, 620)); v.UpdateLayout();
         var r = new RenderTargetBitmap(1000, 620, 96, 96, PixelFormats.Pbgra32); r.Render(v);
         var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(file)) p.Save(s);
@@ -370,7 +370,7 @@ internal static class SyncTest
             using (var w = new WebClient { Encoding = Encoding.UTF8 }) { lastPage = w.DownloadString(back + "?state=" + g("state") + (deny ? "&error=access_denied" : "&code=C%2F1")); lastPolicy = w.ResponseHeaders["Content-Security-Policy"] + w.ResponseHeaders["Cache-Control"]; }
         });
 
-        Daybook a = Open(root + "\\a"), b = Open(root + "\\b");
+        Dayledge a = Open(root + "\\a"), b = Open(root + "\\b");
         Shot(a, args[0] + "\\page-off.png"); Links(a, "not connected");
         var clientless = a.googleClient; a.googleClient = null; Links(a, "no client"); a.googleClient = clientless;
         Add(a, "A1"); Add(b, "B1");

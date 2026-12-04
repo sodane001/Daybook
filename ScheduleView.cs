@@ -11,7 +11,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 
 /// <summary>The schedule page: one day laid out hour by hour.</summary>
-internal sealed partial class Daybook
+internal sealed partial class Dayledge
 {
     private const int SchedulePage = 4;
     private const double HourHeight = 52;
