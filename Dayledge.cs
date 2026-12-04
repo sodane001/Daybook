@@ -90,10 +90,18 @@ internal sealed class Theme
     public Brush Saturday, Sunday, SaturdayTint, SundayTint, HighPriority;
     public bool Dark, HighContrast;
 
-    public Theme()
+    // The accent of the whole app is the blue of the logo (2.3.2), no longer the Windows accent colour.
+    // Measured in Dayledge.ico: its darkest blue for light mode; for dark mode the light blue of the sign-in pages
+    // (GoogleSync.cs), so text and buttons in the accent stay readable on each background.
+    public static readonly Color LogoLight = Color.FromRgb(0x1C, 0x53, 0xB9), LogoDark = Color.FromRgb(0x9D, 0xC1, 0xFB);
+
+    public Theme() : this(Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme", 1), 0)) { }
+
+    /// <summary>With the app mode given, so the tests can draw both modes on any PC.</summary>
+    internal Theme(bool dark)
     {
-        Dark = Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-            "AppsUseLightTheme", 1), 0);
+        Dark = dark;
         HighContrast = SystemParameters.HighContrast;
         if (HighContrast)
         {
@@ -119,10 +127,7 @@ internal sealed class Theme
         SaturdayTint = Paint(Dark ? "#263446" : "#F0F6FF");
         SundayTint = Paint(Dark ? "#3A2C32" : "#FFF2F3");
         HighPriority = Paint(Dark ? "#FFBD78" : "#8C430D");
-        var color = SystemParameters.WindowGlassColor;
-        if (color.A == 0 || (color.R == color.G && color.G == color.B)) color = Color.FromRgb(41, 105, 205);
-        // Move the Windows accent towards a readable foreground for each theme.
-        color = Blend(color, Dark ? Colors.White : Colors.Black, Dark ? 0.55 : 0.33);
+        var color = Dark ? LogoDark : LogoLight;
         Accent = new SolidColorBrush(color);
         AccentInk = Paint(Dark ? "#17171A" : "#FFFFFF");
         Tint = new SolidColorBrush(Blend(((SolidColorBrush)Card).Color, color, Dark ? 0.20 : 0.09));
@@ -177,12 +182,7 @@ internal sealed class TaskbarColors
         bool dark = colors.Dark;
         colors.Ink = Theme.Paint(dark ? "#FFFFFF" : "#1B1B1B");
         colors.Muted = Theme.Paint(dark ? "#C8C8C8" : "#5D5D5D");
-        var accent = SystemParameters.WindowGlassColor;
-        if (accent.A == 0 || (accent.R == accent.G && accent.G == accent.B)) accent = Color.FromRgb(41, 105, 205);
-        double amount = dark ? 0.55 : 0.33;
-        var toward = dark ? Colors.White : Colors.Black;
-        colors.Accent = new SolidColorBrush(Color.FromRgb((byte)(accent.R + (toward.R - accent.R) * amount),
-            (byte)(accent.G + (toward.G - accent.G) * amount), (byte)(accent.B + (toward.B - accent.B) * amount)));
+        colors.Accent = new SolidColorBrush(dark ? Theme.LogoDark : Theme.LogoLight);
         colors.Hover = new SolidColorBrush(dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x12, 0, 0, 0));
         colors.Pressed = new SolidColorBrush(dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0B, 0, 0, 0));
         colors.Frame = colors.Rest = Brushes.Transparent;
