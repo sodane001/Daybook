@@ -248,21 +248,21 @@ internal static class SyncTest
         if (File.Exists(AppSettings.PathIn(folder))) File.Delete(AppSettings.PathIn(folder));
         Set(d, "settings", new AppSettings());
         d.StartGuide(); var t = WinTexts(d);
-        Check(t.Contains("Dayledge へようこそ") && t.Contains("1 / 4") && t.Contains("スキップ") && !t.Contains("戻る") && !t.Contains("Google 連携") , "guide: welcome page fills the window");
+        Check(t.Contains("Dayledge へようこそ") && t.Contains("1 / 5") && t.Contains("スキップ") && !t.Contains("戻る") && !t.Contains("Google 連携") , "guide: welcome page fills the window");
         GuideShot(d, shots + "\\guide-1.png");
         Press(d, "設定を始める"); t = WinTexts(d);
-        Check(t.Contains("タスクバーの表示") && t.Contains("2 / 4") && t.Contains("いつも表示します。") && t.Contains("戻る"), "guide: taskbar page, always by default");
+        Check(t.Contains("タスクバーの表示") && t.Contains("2 / 5") && t.Contains("いつも表示します。") && t.Contains("戻る"), "guide: taskbar page, always by default");
         GuideShot(d, shots + "\\guide-2.png");
         Press(d, "表示するとき 表示しない"); t = WinTexts(d); Check(t.Contains("タスクバーには表示しません。"), "guide: preview follows the choice");
         Press(d, "表示するとき 最小化したとき"); Press(d, "表示する位置 左側"); Press(d, "全画面表示のとき 隠さない");
         Check(!File.Exists(AppSettings.PathIn(folder)) && !(bool)Get(d, "miniOnLeft"), "guide: nothing saved before finishing");
-        typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null); t = WinTexts(d); Check(t.Contains("2 / 4"), "guide: stays on redraw");
+        typeof(Dayledge).GetMethod("Draw", Any).Invoke(d, null); t = WinTexts(d); Check(t.Contains("2 / 5"), "guide: stays on redraw");
         Press(d, "次へ"); t = WinTexts(d);
-        Check(t.Contains("起動と終了") && t.Contains("3 / 4"), "guide: start and close page");
+        Check(t.Contains("起動と終了") && t.Contains("3 / 5"), "guide: start and close page");
         Press(d, "閉じるボタン（×） 終了する");
-        Press(d, "戻る"); t = WinTexts(d); Check(t.Contains("2 / 4") && t.Contains("Dayledge を最小化している間だけ表示します。"), "guide: back keeps choices");
-        Press(d, "次へ"); Press(d, "次へ"); t = WinTexts(d);
-        Check(t.Contains("準備ができました") && t.Contains("最小化したとき・左側") && t.Contains("隠さない") && t.Contains("終了する") && !t.Contains("スキップ"), "guide: summary");
+        Press(d, "戻る"); t = WinTexts(d); Check(t.Contains("2 / 5") && t.Contains("Dayledge を最小化している間だけ表示します。"), "guide: back keeps choices");
+        Press(d, "次へ"); Press(d, "次へ"); t = WinTexts(d); Check(t.Contains("4 / 5") && t.Contains("起きる・寝る時刻"), "guide: wake and sleep page, none by default"); Press(d, "次へ"); t = WinTexts(d);
+        Check(t.Contains("準備ができました") && t.Contains("最小化したとき・左側") && t.Contains("隠さない") && t.Contains("終了する") && !t.Contains("スキップ") && t.Contains("設定しない"), "guide: summary");
         GuideShot(d, shots + "\\guide-4.png");
         Press(d, "始める");
         var saved = AppSettings.Load(folder);
@@ -367,6 +367,479 @@ internal static class SyncTest
         var r = new RenderTargetBitmap(width, 48, 96, 96, PixelFormats.Pbgra32); r.Render(bg);
         var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var st = File.Create(file)) p.Save(st);
         bg.Child = null; mini.Content = v;
+    }
+    // 2.4.0: colours, icons, theme colour, calendar, more for the strip.
+    static double Luma(Color c) { Func<double, double> f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.R) + 0.7152 * f(c.G) + 0.0722 * f(c.B); }
+    static double Contrast(Color a, Color b) { double x = Luma(a), y = Luma(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+    static void Call(Dayledge d, string n, params object[] a) { typeof(Dayledge).GetMethod(n, Any).Invoke(d, a); }
+    static void PageShot(FrameworkElement v, int w, int h, string file)
+    {
+        v.Measure(new Size(w, h)); v.Arrange(new Rect(0, 0, w, h)); v.UpdateLayout();
+        var r = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32); r.Render(v);
+        var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(file)) p.Save(s);
+    }
+    static void V240(Dayledge d, string shots)
+    {
+        var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        var keep = E(d); var keepSettings = Get(d, "settings");
+        // Icons from the title.
+        Func<string, string> auto = q => { var i = EntryIcons.Auto(q); return i == null ? null : i.Key; };
+        Check(auto("数学の宿題") == "study" && auto("ゲームのイベント周回") == "game" && auto("ﾊﾟｿｺﾝのバックアップ") == "pc" && auto("ＰＣ作業") == "pc",
+            "icons: by the title, half and full width " + auto("数学の宿題") + auto("ゲームのイベント周回"));
+        Check(auto("げーむ") == "game" && auto("友達とランチ") == "meal" && auto("歯医者") == "health" && auto("Dayledge の開発") == "code" && auto("英会話レッスン") == "language",
+            "icons: hiragana, longest word wins " + auto("げーむ") + auto("友達とランチ") + auto("歯医者") + auto("Dayledge の開発") + auto("英会話レッスン"));
+        Check(auto("pcb の基板") == "hardware" && auto("pcb") == null && auto("ミーティング") == "meeting" && auto("なにもない") == null, "icons: latin words stand alone, no match is null");
+        var face = new Typeface(new FontFamily("Segoe MDL2 Assets"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal); GlyphTypeface gt; face.TryGetGlyphTypeface(out gt);
+        Check(EntryIcons.All.Length >= 35 && EntryIcons.All.All(i => gt.CharacterToGlyphMap.ContainsKey(i.Glyph[0])) && EntryIcons.All.Select(i => i.Key).Distinct().Count() == EntryIcons.All.Length,
+            "icons: " + EntryIcons.All.Length + " icons, every glyph in the font, keys unique; words " + EntryIcons.All.Sum(i => i.Words.Length));
+        var chosen = new Entry { Title = "数学の宿題", Icon = "game" }; var none = new Entry { Title = "数学の宿題", Icon = EntryIcons.NoneKey }; var unknown = new Entry { Title = "数学の宿題", Icon = "future-icon" };
+        Check(EntryIcons.For(chosen).Key == "game" && EntryIcons.For(none) == null && EntryIcons.For(unknown).Key == "study", "icons: chosen by hand, none, unknown key falls back to the title");
+        // Colours.
+        Check(Palette.Hues.Length == 10 && Palette.Hues.Select(h => h.Key).Distinct().Count() == 10 && Palette.Find("blue").Light == Theme.LogoLight && Palette.Find("blue").Dark == Theme.LogoDark, "palette: ten colours, blue is the logo blue");
+        Check(Palette.Hues.All(h => Contrast(h.Light, Colors.White) >= 4.5 && Contrast(h.Dark, Color.FromRgb(0x17, 0x17, 0x1A)) >= 4.5 && Contrast(h.Dark, Color.FromRgb(0x2B, 0x2B, 0x2D)) >= 4.5),
+            "palette: readable " + string.Join(" ", Palette.Hues.Select(h => h.Key + Math.Round(Contrast(h.Light, Colors.White), 1) + "/" + Math.Round(Contrast(h.Dark, Color.FromRgb(0x2B, 0x2B, 0x2D)), 1))));
+        var light = new Theme(false, "red"); Check(((SolidColorBrush)light.Accent).Color == Palette.Find("red").Light && ((SolidColorBrush)new Theme(false).Accent).Color == Theme.LogoLight
+            && ((SolidColorBrush)new Theme(true, "nope").Accent).Color == Theme.LogoDark, "theme: chosen colour, blue by default and for unknown");
+        // Saved data: new fields kept, old files read, nothing written when unset.
+        var path = Path.Combine(folder, "v240-test.json"); var st = new EntryStore(path);
+        var ev = new Entry { Id = Guid.NewGuid(), Title = "色つき", Date = DateTime.Today, IsEvent = true, Time = "10:00", Color = "pink", Icon = "music" };
+        var plain = new Entry { Id = Guid.NewGuid(), Title = "plain" };
+        st.Save(new List<Entry> { ev, plain }); var json = File.ReadAllText(path); var back = st.Load();
+        Check(back[0].Color == "pink" && back[0].Icon == "music" && back[1].Color == null && json.Split(new[] { "\"Color\"" }, StringSplitOptions.None).Length == 2, "data: colour and icon saved, not written when unset");
+        File.WriteAllText(path, "[{\"Date\":\"2026-12-04\",\"Done\":false,\"Id\":\"" + Guid.NewGuid() + "\",\"IsEvent\":true,\"Notes\":\"\",\"Time\":\"09:00\",\"Title\":\"old\"}]");
+        back = st.Load(); Check(back.Count == 1 && back[0].Color == null && back[0].Icon == null, "data: file of 2.3.3 still loads");
+        File.WriteAllText(path, "[{\"Color\":\"gold\",\"Icon\":\"x\",\"Id\":\"" + Guid.NewGuid() + "\",\"IsEvent\":false,\"Title\":\"newer\",\"Done\":false,\"Notes\":\"\",\"Time\":\"\"}]");
+        back = st.Load(); Check(back[0].Color == "gold" && ((SolidColorBrush)light.EntryInk(back[0].Color)).Color == ((SolidColorBrush)light.Accent).Color, "data: unknown colour is kept and shown in the theme colour");
+        File.Delete(path);
+        var copy = ev.Copy(); Check(copy != ev && copy.Color == "pink" && copy.Icon == "music" && copy.Time == "10:00" && copy.Date == ev.Date, "entry copy keeps every field");
+        // Sync: a colour change is a change; an older computer does not erase it.
+        var old = new Entry { Id = ev.Id, Title = ev.Title, Date = ev.Date, IsEvent = true, Time = ev.Time };
+        Check(SyncMerge.Detect(new[] { new SyncRecord { Id = ev.Id, Stamp = 5, Entry = old } }, new List<Entry> { ev })[ev.Id].Stamp > 5, "sync: colour change is detected");
+        var mine = new Dictionary<Guid, SyncRecord> { { ev.Id, new SyncRecord { Id = ev.Id, Stamp = 9, Entry = ev } } };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = ev.Id, Stamp = 9, Entry = old } });
+        Check(mine[ev.Id].Entry.Color == "pink" && mine[ev.Id].Entry.Icon == "music", "sync: older version does not erase colour and icon");
+        // Done and drag keep the colour.
+        var todo = new Entry { Id = Guid.NewGuid(), Title = "宿題", Date = DateTime.Today, Color = "lime", Icon = "goal" };
+        var z = Open(Path.Combine(folder, "v240-toggle")); Save(z, new List<Entry> { todo }); Call(z, "Toggle", todo); var t2 = E(z)[0]; z.Close();
+        Check(t2.Done && t2.Color == "lime" && t2.Icon == "goal", "done keeps colour and icon");
+
+        // Editor: colour and icon.
+        var w = new Window(); Entry got = null;
+        w.Content = typeof(Dayledge).GetMethod("EditorContent", Any).Invoke(d, new object[] { w, null, true, DateTime.Today, (Action<Entry>)(x => got = x), "10:00", "11:00" });
+        w.Width = 444; w.SizeToContent = SizeToContent.Height; w.ShowInTaskbar = false; w.Left = -5000; w.Show();
+        var title = LogicalChildren(w).OfType<System.Windows.Controls.TextBox>().First(); title.Text = "ピアノの練習";
+        var wt = WinTexts(w); Check(wt.Contains("自動：音楽・楽器") &&wt.Contains("色") && wt.Contains("アイコン"), "editor: icon follows the title");
+        Press(w, "色 紫"); Press(w, "保存"); Check(got != null && got.Color == "purple" && got.Icon == null, "editor: colour saved, icon stays automatic");
+        Press(w, "アイコン ゲーム"); got = null; Press(w, "保存"); Check(got.Icon == "game" && WinTexts(w).Contains("ゲーム"), "editor: icon chosen by hand");
+        Press(w, "アイコン なし"); Press(w, "色 テーマの色"); got = null; Press(w, "保存"); Check(got.Icon == EntryIcons.NoneKey && got.Color == null, "editor: no icon, theme colour");
+        if (shots != null) { Press(w, "アイコン 自動"); Press(w, "色 オレンジ"); w.UpdateLayout(); PageShot((FrameworkElement)w.Content, 444, (int)((FrameworkElement)w.Content).ActualHeight + 10, shots + "\\v240-editor.png"); }
+        w.Close();
+
+        // Calendar: taller days, three each, right click shows the day.
+        var day = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 15);
+        Func<string, string, string, string, Entry> at = (n, sa, e, c) => new Entry { Id = Guid.NewGuid(), Title = n, Date = day, IsEvent = true, Time = sa, EndTime = e, Color = c };
+        var list = new List<Entry> { at("数学の宿題", "17:00", "18:00", "green"), at("ゲーム", "21:00", "22:00", "purple"), at("友達とランチ", "12:00", "13:00", "orange"),
+            at("歯医者", "09:00", "09:30", "red"), new Entry { Id = Guid.NewGuid(), Title = "パソコンのバックアップ", Date = day, Icon = "pc" } };
+        Set(d, "entries", list); Set(d, "page", 2); Set(d, "selectedDay", day); Set(d, "month", new DateTime(day.Year, day.Month, 1));
+        var tx = Texts(d); Check(tx.Contains("ほか 2 件") && tx.Contains("09:00 歯医者") && tx.Contains("12:00 友達とランチ"), "calendar: three a day, the rest counted");
+        var peek = (FrameworkElement)typeof(Dayledge).GetMethod("DayPeekContent", Any).Invoke(d, new object[] { day });
+        var pt = new List<string>(); Action<DependencyObject> walk = null;
+        walk = x => { var l = x as System.Windows.Controls.TextBlock; if (l != null) pt.Add(l.Text); var cc = x as System.Windows.Controls.ContentControl; if (cc != null && cc.Content is string) pt.Add((string)cc.Content); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); }; walk(peek);
+        Check(pt.Contains(day.ToString("M月d日（ddd）", System.Globalization.CultureInfo.GetCultureInfo("ja-JP"))) && pt.Contains("数学の宿題") && pt.Contains("パソコンのバックアップ") && pt.Contains("09:00–09:30")
+            && pt.Contains("スケジュールで見る"), "calendar: right click shows the day's events and To Dos " + string.Join("|", pt));
+        var empty = (FrameworkElement)typeof(Dayledge).GetMethod("DayPeekContent", Any).Invoke(d, new object[] { day.AddDays(1) });
+        pt.Clear(); walk(empty); Check(pt.Contains("この日の予定・To Do はありません。"), "calendar: right click on an empty day");
+        if (shots != null)
+        {
+            PageShot((FrameworkElement)d.Content, 1000, 1150, shots + "\\v240-calendar.png");
+            var holder = new System.Windows.Controls.Border { Background = Brushes.White, Padding = new Thickness(10), Child = peek }; PageShot(holder, 360, 460, shots + "\\v240-peek.png");
+            Set(d, "page", 4); Set(d, "scheduleDay", day); Set(d, "scheduleOffset", 8 * 52.0); Set(d, "scheduleJump", false); Call(d, "Draw"); PageShot((FrameworkElement)d.Content, 1000, 900, shots + "\\v240-schedule.png");
+        }
+
+        // Strip: now only, now and next, events at the same time, all-day, notes, icons.
+        var now = DateTime.Today.AddHours(12);
+        Func<string, int, int, Entry> ev2 = (n, sm, e) => new Entry { Id = Guid.NewGuid(), Title = n, Date = DateTime.Today, IsEvent = true,
+            Time = DateTime.Today.AddMinutes(sm).ToString("HH:mm"), EndTime = e < 0 ? null : DateTime.Today.AddMinutes(e).ToString("HH:mm") };
+        var a1 = ev2("A", 660, 780); var b1 = ev2("B", 690, 750); var c1 = ev2("C", 780, 840); var d1 = ev2("D", 900, 960); var p1 = ev2("P", 540, 600);
+        var allday = new Entry { Id = Guid.NewGuid(), Title = "終日", Date = DateTime.Today, IsEvent = true, Time = "", Notes = "持ち物\n二行目" };
+        Set(d, "entries", new List<Entry> { p1, a1, b1, c1, d1, allday });
+        var s = new AppSettings { StripNoTodos = true }; Set(d, "settings", s);
+        Func<string> lines = () => string.Join("|", d.StripLines(DateTime.Today, now));
+        Check(lines() == "終日　終日|09:00–10:00　P|11:00–13:00　A|11:30–12:30　B|13:00–14:00　C|15:00–16:00　D", "strip: all by default " + lines());
+        s.StripRange = AppSettings.RangeNow; Check(lines() == "終日　終日|11:00–13:00　A|11:30–12:30　B", "strip: now only " + lines());
+        s.StripRange = AppSettings.RangeNowAndNext; Check(lines() == "終日　終日|11:00–13:00　A|11:30–12:30　B|13:00–14:00　C", "strip: now and next " + lines());
+        s.StripOverlap = AppSettings.OverlapLatest; Check(lines() == "終日　終日|11:30–12:30　B|13:00–14:00　C", "strip: two at once, the later one " + lines());
+        s.StripOverlap = AppSettings.OverlapEarliest; Check(lines() == "終日　終日|11:00–13:00　A|13:00–14:00　C", "strip: two at once, the earlier one " + lines());
+        s.StripOverlap = AppSettings.OverlapCombine; Check(lines() == "終日　終日|11:00–13:00　A　＋　11:30–12:30　B|13:00–14:00　C", "strip: two at once, one line " + lines());
+        s.StripNoAllDay = true; s.StripNotes = true; s.StripRange = AppSettings.RangeNow; s.StripOverlap = 0; a1.Notes = "教室 3"; Check(lines() == "11:00–13:00　A・教室 3|11:30–12:30　B", "strip: no all-day, first line of the notes " + lines());
+        s.StripNoAllDay = false; Check(lines().StartsWith("終日　終日・持ち物|"), "strip: notes of an all-day event");
+        var gap = DateTime.Today.AddHours(14).AddMinutes(30); s.StripNoAllDay = true;
+        Check(d.StripLines(DateTime.Today, gap).Count() == 0 && ((string)typeof(Dayledge).GetProperty("StripEmptyText", Any).GetValue(d)) == "いまの予定なし", "strip: nothing now, says so");
+        var open = ev2("O", 715, -1); Set(d, "entries", new List<Entry> { open }); Check(lines() == "11:55　O", "strip: an event without an end is on for 30 minutes");
+        Check(d.StripLines(DateTime.Today, DateTime.Today.AddHours(12).AddMinutes(30)).Count() == 0, "strip: and then over");
+        // The strip with icons, colours, clock and larger bold text, drawn off screen.
+        Set(d, "entries", new List<Entry> { at("数学の宿題", "11:00", "13:00", "green"), at("ゲーム", "13:00", "14:00", "purple") }.Select(x => { x.Date = DateTime.Today; return x; }).ToList());
+        var mini = new Window { Width = 900, Height = 48, WindowStyle = WindowStyle.None, ShowInTaskbar = false, Left = -5000, Top = -5000, AllowsTransparency = true };
+        Set(d, "mini", mini); Set(d, "settings", new AppSettings()); Call(d, "DrawMini"); double plainNeed = (double)Get(d, "stripNeed");
+        var rich = new AppSettings { StripIcon = true, StripColorMark = true, StripClock = true, StripBold = true, StripFontSize = 2, StripSideBySide = true, StripNoTodos = true };
+        Set(d, "settings", rich); Call(d, "DrawMini"); double richNeed = (double)Get(d, "stripNeed");
+        var summary = (System.Windows.Controls.TextBlock)Get(d, "miniSummary"); var stripText = string.Concat(summary.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
+        Check(richNeed > plainNeed && Get(d, "miniClock") != null && summary.FontSize == 15 && stripText.Contains("●") && stripText.Contains("\uE7BE") && stripText.Contains("数学の宿題"), "strip: icon, colour mark, clock, larger bold text " + richNeed + "/" + plainNeed + " " + (Get(d, "miniClock") != null) + " " + summary.FontSize + " " + stripText);
+        if (shots != null) StripShot(mini, (int)richNeed, shots + "\\v240-strip.png");
+        Set(d, "mini", null); Set(d, "miniPopup", null); Set(d, "miniClock", null); mini.Close();
+
+        // Settings: theme colour and the new strip rows.
+        Set(d, "settings", new AppSettings()); Set(d, "page", 5); tx = Texts(d);
+        Check(tx.Contains("見た目") && tx.Contains("テーマカラー") && tx.Contains("表示する予定") && tx.Contains("同時に複数の予定があるとき") && tx.Contains("文字の大きさ") && tx.Contains("切り替える間隔"), "settings: 2.4.0 rows");
+        Click(d, "テーマカラー 緑"); var saved = AppSettings.Load(folder);
+        Check(saved.ThemeColor == "green" && ((Theme)Get(d, "theme")).Hue.Key == "green", "settings: theme colour saved and used");
+        if (shots != null) { Set(d, "page", 5); Shot5(d, shots + "\\v240-settings-green.png"); }
+        Click(d, "テーマカラー 青"); Check(AppSettings.Load(folder).ThemeColor == null && ((Theme)Get(d, "theme")).Hue.Key == "blue", "settings: back to blue writes nothing");
+        Click(d, "表示する予定 今の予定だけ"); Click(d, "同時に複数の予定があるとき 1 行にまとめる"); Click(d, "切り替える間隔 10 秒"); Click(d, "文字の大きさ 大きめ"); Click(d, "文字の太さ 太字");
+        Click(d, "表示する内容 時計（非表示）"); Click(d, "予定のアイコン 表示する"); Click(d, "表示する内容 色の印（非表示）"); Click(d, "予定と To Do 終日の予定（表示中）"); Click(d, "予定と To Do メモ（非表示）");
+        saved = AppSettings.Load(folder);
+        Check(saved.StripRange == 2 && saved.StripOverlap == 3 && saved.StripInterval == 2 && saved.StripFontSize == 2 && saved.StripBold && saved.StripClock && saved.StripIcon && saved.StripColorMark && saved.StripNoAllDay && saved.StripNotes,
+            "settings: strip choices of 2.4.0 saved");
+        Click(d, "切り替える間隔 3 秒"); Click(d, "文字の大きさ 小さめ"); saved = AppSettings.Load(folder); Check(saved.StripInterval == 1 && saved.StripFontSize == 1, "settings: 3 seconds, smaller");
+        if (shots != null) Shot5(d, shots + "\\v240-settings.png");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":1,\"ThemeColor\":\"gold\",\"StripRange\":7,\"StripOverlap\":-1,\"StripInterval\":9,\"StripFontSize\":5}");
+        var odd = AppSettings.Load(folder); Check(odd.ThemeColor == null && odd.StripRange == 0 && odd.StripOverlap == 0 && odd.StripInterval == 0 && odd.StripFontSize == 0, "settings: odd 2.4.0 values fixed");
+        File.WriteAllText(AppSettings.PathIn(folder), "{\"TaskbarMode\":1,\"StripWidth\":2}");
+        odd = AppSettings.Load(folder); Check(odd.ThemeColor == null && odd.StripRange == 0 && !odd.StripIcon && odd.StripWidth == 2, "settings: file from 2.3.3 keeps its look");
+        File.Delete(AppSettings.PathIn(folder));
+
+        // The tour of 2.4.0, with each page drawn.
+        var changes = ((Array)typeof(Dayledge).GetField("Changes", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null)).Cast<object>().ToList();
+        var mine240 = changes.Where(c => (string)c.GetType().GetField("Version").GetValue(c) == "2.4.0").ToList();
+        Check(mine240.Count == 7, "tour: seven pages for 2.4.0");
+        var listType = typeof(List<>).MakeGenericType(changes[0].GetType()); var tourList = (System.Collections.IList)Activator.CreateInstance(listType);
+        foreach (var c in mine240) tourList.Add(c);
+        Set(d, "tour", tourList);
+        for (int i = 0; i < mine240.Count; i++)
+        {
+            Set(d, "tourStep", i); Call(d, "Draw"); var tt = WinTexts(d);
+            Check(tt.Contains((i + 1) + " / 7") && tt.Any(x => x.Contains("2.4.0 の新しいところ")), "tour: page " + (i + 1));
+            if (shots != null) HostShot(d, 1000, 820, shots + "\\v240-tour-" + (i + 1) + ".png");
+        }
+        Set(d, "tour", null);
+        // Dark mode and another theme colour, drawn for a look.
+        if (shots != null)
+        {
+            Set(d, "entries", list); Set(d, "theme", new Theme(true, "pink")); Set(d, "page", 2); Call(d, "Draw"); PageShot((FrameworkElement)d.Content, 1000, 1150, shots + "\\v240-calendar-dark-pink.png");
+            Set(d, "page", 0); Call(d, "Draw"); PageShot((FrameworkElement)d.Content, 1000, 900, shots + "\\v240-today-dark-pink.png");
+            Set(d, "theme", new Theme(false)); Set(d, "page", 2); Call(d, "Draw"); HostShot(d, 1100, 1100, shots + "\\v240-calendar-light.png"); Set(d, "page", 0); Call(d, "Draw"); HostShot(d, 1100, 900, shots + "\\v240-today-light.png");
+        }
+        Set(d, "settings", keepSettings); Set(d, "entries", keep); Set(d, "page", 0); Call(d, "Draw");
+        // This part draws a lot without letting the dispatcher run, so a sync the earlier steps asked for in 3 seconds
+        // (syncSoon) would start in the middle of the next steps. Let it run now, as the earlier sections do in passing.
+        var soon = (DispatcherTimer)Get(d, "syncSoon"); if (soon.IsEnabled) { soon.Stop(); Sync(d); }
+    }
+    /// <summary>The second part of 2.4.0: repeating events, the scope question, wake and sleep times, and the rest.</summary>
+    static void V240b(Dayledge d, string shots)
+    {
+        var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        var keep = E(d); var keepSettings = Get(d, "settings");
+        var ja = System.Globalization.CultureInfo.GetCultureInfo("ja-JP");
+        // Which days a repeating event is on.
+        var mon = new DateTime(2026, 12, 7); // A Monday.
+        Func<int, int, Entry> rep = (kind, days) => new Entry { Id = Guid.NewGuid(), Title = "r", IsEvent = true, Date = mon, Time = "09:00", Repeat = kind, RepeatDays = days };
+        var daily = rep(RepeatKind.Daily, 0); var weekly = rep(RepeatKind.Weekly, 0); var monthly = rep(RepeatKind.Monthly, 0); var mwf = rep(RepeatKind.Days, 0x2A);
+        Check(RepeatKind.Occurs(daily, mon) && RepeatKind.Occurs(daily, mon.AddDays(5)) && !RepeatKind.Occurs(daily, mon.AddDays(-1)), "repeat: daily, not before its start");
+        Check(RepeatKind.Occurs(weekly, mon.AddDays(7)) && !RepeatKind.Occurs(weekly, mon.AddDays(8)) && RepeatKind.Occurs(monthly, new DateTime(2027, 1, 7)) && !RepeatKind.Occurs(monthly, new DateTime(2027, 1, 8)), "repeat: weekly, monthly");
+        Check(RepeatKind.Occurs(mwf, mon) && !RepeatKind.Occurs(mwf, mon.AddDays(1)) && RepeatKind.Occurs(mwf, mon.AddDays(2)) && RepeatKind.Occurs(mwf, mon.AddDays(4)) && !RepeatKind.Occurs(mwf, mon.AddDays(5)), "repeat: chosen days");
+        var ended = rep(RepeatKind.Daily, 0); ended.RepeatEnd = "2026-12-09"; ended.Skip = new List<string> { "2026-12-08" };
+        Check(RepeatKind.Occurs(ended, mon) && !RepeatKind.Occurs(ended, mon.AddDays(1)) && RepeatKind.Occurs(ended, mon.AddDays(2)) && !RepeatKind.Occurs(ended, mon.AddDays(3)), "repeat: a skipped day and an end");
+        var odd = rep(9, 0); var todo = rep(RepeatKind.Daily, 0); todo.IsEvent = false;
+        Check(RepeatKind.Occurs(odd, mon) && !RepeatKind.Occurs(odd, mon.AddDays(1)) && !RepeatKind.Occurs(todo, mon.AddDays(1)), "repeat: a kind from a newer version shows on its day; To Dos do not repeat");
+        Check(RepeatKind.Text(weekly) == "毎週月曜日" && RepeatKind.Text(monthly) == "毎月7日" && RepeatKind.Text(mwf) == "毎週月・水・金曜日" && RepeatKind.Text(rep(RepeatKind.Days, RepeatKind.Weekdays)) == "平日（月〜金）"
+            && RepeatKind.Text(ended) == "毎日（12/9まで）", "repeat: words " + RepeatKind.Text(mwf));
+        // Saved data: the new fields are kept and not written when unset; sync sees a change.
+        var path = Path.Combine(folder, "v240b-test.json"); var st = new EntryStore(path);
+        st.Save(new List<Entry> { ended, new Entry { Id = Guid.NewGuid(), Title = "plain" } }); var json = File.ReadAllText(path); var back = st.Load();
+        Check(back[0].Repeat == 1 && back[0].RepeatEnd == "2026-12-09" && back[0].Skip.SequenceEqual(new[] { "2026-12-08" }) && json.Split(new[] { "\"Repeat\"" }, StringSplitOptions.None).Length == 2 && !json.Contains("Occurrence") && !json.Contains("Routine"),
+            "data: repetition saved, nothing written when unset");
+        File.Delete(path);
+        var older = new Entry { Id = ended.Id, Title = ended.Title, Date = ended.Date, IsEvent = true, Time = ended.Time };
+        Check(SyncMerge.Detect(new[] { new SyncRecord { Id = ended.Id, Stamp = 5, Entry = older } }, new List<Entry> { ended })[ended.Id].Stamp > 5, "sync: a repetition is a change");
+        var mine = new Dictionary<Guid, SyncRecord> { { ended.Id, new SyncRecord { Id = ended.Id, Stamp = 9, Entry = ended } } };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = ended.Id, Stamp = 9, Entry = older } });
+        Check(mine[ended.Id].Entry.Repeat == 1 && mine[ended.Id].Entry.Skip != null, "sync: an older version does not erase the repetition");
+        // Every view shows a repeating event on each of its days.
+        var today = DateTime.Today;
+        var lesson = new Entry { Id = Guid.NewGuid(), Title = "英会話レッスン", IsEvent = true, Date = today.AddDays(-7), Time = "11:00", EndTime = "13:00", Repeat = RepeatKind.Weekly, Color = "pink" };
+        var gym = new Entry { Id = Guid.NewGuid(), Title = "ジム", IsEvent = true, Date = today.AddDays(-30), Time = "", Repeat = RepeatKind.Daily };
+        Set(d, "entries", new List<Entry> { lesson, gym }); Set(d, "settings", new AppSettings { StripNoTodos = true });
+        var on = ((IEnumerable<Entry>)typeof(Dayledge).GetMethod("EventsOn", Any).Invoke(d, new object[] { today })).ToList();
+        Check(on.Count == 2 && on.All(x => x.Date == today && x.Occurrence == today) && lesson.Date == today.AddDays(-7), "repeat: the day's copies, the saved event unchanged");
+        Check(string.Join("|", d.StripLines(today, today.AddHours(12))) == "終日　ジム|11:00–13:00　英会話レッスン", "repeat: on the strip " + string.Join("|", d.StripLines(today, today.AddHours(12))));
+        Set(d, "page", 0); var tx = Texts(d); Check(tx.Contains("英会話レッスン") && tx.Any(x => x.Contains("毎週" + today.ToString("ddd", ja) + "曜日")), "repeat: on today, with its words");
+        Set(d, "page", 2); Set(d, "selectedDay", today.AddDays(7)); Set(d, "month", new DateTime(today.AddDays(7).Year, today.AddDays(7).Month, 1));
+        tx = Texts(d); Check(tx.Contains("11:00 英会話レッスン") && tx.Contains("英会話レッスン"), "repeat: in the calendar a week on");
+        Set(d, "page", 4); Set(d, "scheduleDay", today.AddDays(14)); Set(d, "scheduleOffset", 8 * 52.0); Set(d, "scheduleJump", false); tx = Texts(d);
+        Check(tx.Contains("英会話レッスン") && tx.Contains("ジム"), "repeat: in the schedule two weeks on");
+        if (shots != null) PageShot((FrameworkElement)d.Content, 1000, 900, shots + "\\v240-repeat-schedule.png");
+
+        // Changing one day of a repeating event asks which ones; a separate data folder, so nothing else changes.
+        var dir = Path.Combine(folder, "v240-repeat"); if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        var z = Open(dir); var series = new Entry { Id = Guid.NewGuid(), Title = "朝練", IsEvent = true, Date = mon, Time = "07:00", EndTime = "08:00", Repeat = RepeatKind.Daily };
+        Func<Entry> fresh = () => series.Copy();
+        Func<DateTime, Entry> day = x => ((IEnumerable<Entry>)typeof(Dayledge).GetMethod("EventsOn", Any).Invoke(z, new object[] { x })).First();
+        Func<Entry, DateTime, string, Entry> changed = (x, dd, time) => { var c = x.Copy(); c.Date = dd; c.Time = time; c.EndTime = null; return c; };
+        Func<Entry, Entry, bool> commit = (o, e) => (bool)typeof(Dayledge).GetMethod("CommitEdit", Any).Invoke(z, new object[] { o, e, z });
+        var asked = new List<string>(); int? answer = null;
+        z.askRepeatScope = (ow, verb) => { asked.Add(verb); return answer; };
+        Save(z, new List<Entry> { fresh() });
+        var wed = mon.AddDays(2);
+        answer = null; Check(!commit(day(wed), changed(day(wed), wed, "06:00")) && asked.Count == 1 && E(z).Count == 1 && E(z)[0].Time == "07:00", "scope: cancel changes nothing");
+        answer = 0; commit(day(wed), changed(day(wed), wed, "06:00"));
+        Check(E(z).Count == 2 && day(wed).Time == "06:00" && day(wed).Repeat == 0 && day(mon.AddDays(3)).Time == "07:00" && day(mon).Time == "07:00" && E(z).First(x => x.Id == series.Id).Skip.Contains("2026-12-09"), "scope: this one only");
+        Save(z, new List<Entry> { fresh() }); answer = 1; commit(day(wed), changed(day(wed), wed, "06:30"));
+        Check(E(z).Count == 2 && day(mon.AddDays(1)).Time == "07:00" && day(wed).Time == "06:30" && day(mon.AddDays(20)).Time == "06:30" && E(z).First(x => x.Id == series.Id).RepeatEnd == "2026-12-08", "scope: this and later");
+        Save(z, new List<Entry> { fresh() }); answer = 2; commit(day(wed), changed(day(wed), wed.AddDays(1), "05:30"));
+        Check(E(z).Count == 1 && E(z)[0].Id == series.Id && E(z)[0].Time == "05:30" && E(z)[0].Date == mon.AddDays(1) && E(z)[0].Repeat == 1, "scope: all of them, moved by a day");
+        Save(z, new List<Entry> { fresh() }); answer = 1; commit(day(mon), changed(day(mon), mon, "06:45"));
+        Check(E(z).Count == 1 && E(z)[0].Id == series.Id && E(z)[0].Time == "06:45", "scope: this and later from the first day is all");
+        Func<Entry, bool> remove = o => (bool)typeof(Dayledge).GetMethod("CommitDelete", Any).Invoke(z, new object[] { o, z });
+        Save(z, new List<Entry> { fresh() }); answer = 0; asked.Clear(); remove(day(wed));
+        Check(asked.SequenceEqual(new[] { "削除する" }) && E(z).Count == 1 && !RepeatKind.Occurs(E(z)[0], wed) && RepeatKind.Occurs(E(z)[0], wed.AddDays(1)), "scope: delete this one");
+        Save(z, new List<Entry> { fresh() }); answer = 1; remove(day(wed));
+        Check(E(z).Count == 1 && E(z)[0].RepeatEnd == "2026-12-08", "scope: delete this and later");
+        Save(z, new List<Entry> { fresh() }); answer = 2; remove(day(wed)); Check(E(z).Count == 0, "scope: delete all");
+        var single = new Entry { Id = Guid.NewGuid(), Title = "単発", IsEvent = true, Date = mon, Time = "10:00" };
+        Save(z, new List<Entry> { single }); asked.Clear(); commit(single, changed(single, mon, "11:00"));
+        Check(asked.Count == 0 && E(z)[0].Time == "11:00", "scope: not asked for an event that does not repeat");
+        // The editor: the repeat field.
+        var w = new Window(); Entry got = null;
+        w.Content = typeof(Dayledge).GetMethod("EditorContent", Any).Invoke(d, new object[] { w, null, true, mon, (Action<Entry>)(x => got = x), "10:00", "11:00" });
+        w.Width = 444; w.SizeToContent = SizeToContent.Height; w.ShowInTaskbar = false; w.Left = -5000; w.Show();
+        LogicalChildren(w).OfType<System.Windows.Controls.TextBox>().First().Text = "英会話";
+        Check(WinTexts(w).Contains("繰り返し") && WinTexts(w).Contains("この日だけの予定です。"), "editor: repeat field, none by default");
+        Press(w, "繰り返し 毎週"); Check(WinTexts(w).Any(x => x.StartsWith("毎週月曜日、12月7日から")), "editor: weekly hint");
+        Press(w, "保存"); Check(got.Repeat == RepeatKind.Weekly && got.RepeatDays == 0, "editor: weekly saved");
+        Press(w, "繰り返し 曜日を選ぶ"); Press(w, "曜日 水"); Press(w, "曜日 金"); got = null; Press(w, "保存");
+        Check(got.Repeat == RepeatKind.Days && got.RepeatDays == 0x2A, "editor: chosen days saved " + (got == null ? "" : got.RepeatDays.ToString()));
+        if (shots != null) { w.UpdateLayout(); PageShot((FrameworkElement)w.Content, 444, (int)((FrameworkElement)w.Content).ActualHeight + 10, shots + "\\v240-editor-repeat.png"); }
+        if (shots != null)
+        {
+            var pop = LogicalChildren(w).OfType<System.Windows.Controls.Primitives.Popup>().First(); var frame = (FrameworkElement)pop.Child; pop.Child = null;
+            var holder = new System.Windows.Controls.Border { Background = ((Theme)Get(d, "theme")).Canvas, Padding = new Thickness(10), Child = frame };
+            PageShot(holder, 420, 560, shots + "\\v240-icon-picker.png"); holder.Child = null; pop.Child = frame;
+        }
+        Press(w, "曜日 月（選択中）"); Press(w, "曜日 水（選択中）"); Press(w, "曜日 金（選択中）"); got = null; Press(w, "保存");
+        Check(got == null && WinTexts(w).Contains("繰り返す曜日を選んでください。"), "editor: no day chosen is not saved");
+        w.Close();
+
+        // Wake and sleep times: settings of their own since 2.4.1 (the marks in the schedule are in V241).
+        var times = new string[7]; for (int i = 1; i <= 5; i++) times[i] = "07:00"; times[0] = times[6] = "09:00";
+        var rs = new AppSettings();
+        Check(Routine.Week(rs, Routine.Wake).All(x => x == null) && Routine.On(rs, Routine.Wake, mon) == null, "routine: none by default");
+        Routine.SetWeek(rs, Routine.Wake, times);
+        Check(Routine.Same(Routine.Week(rs, Routine.Wake), times) && Routine.On(rs, Routine.Wake, mon) == "07:00" && Routine.On(rs, Routine.Wake, mon.AddDays(5)) == "09:00", "routine: the times of the week");
+        Check(Routine.Summary(times) == "平日（月〜金） 07:00、土日 09:00" && Routine.Summary(new string[7]) == "設定しない", "routine: summary " + Routine.Summary(times));
+        Routine.SetDay(rs, Routine.Wake, wed, "05:30"); Routine.SetDay(rs, Routine.Wake, mon.AddDays(3), null);
+        Check(Routine.On(rs, Routine.Wake, wed) == "05:30" && Routine.On(rs, Routine.Wake, mon.AddDays(3)) == null && Routine.On(rs, Routine.Wake, wed.AddDays(7)) == "07:00"
+            && Routine.Changed(rs, Routine.Wake, wed) && !Routine.Changed(rs, Routine.Sleep, wed), "routine: a day of its own, or none that day");
+        Routine.ClearDay(rs, Routine.Wake, wed);
+        Check(Routine.On(rs, Routine.Wake, wed) == "07:00" && rs.RoutineDays.Length == 1, "routine: back to the time of the weekday");
+        var odd2 = new AppSettings { WakeTimes = new[] { "7:00x", "07:00" }, SleepTimes = new[] { "25:00", null, null, null, null, null, "23:00" }, RoutineDays = new[] { "bad", "2026-12-09|wake|06:00", "2026-12-09|nap|06:00" } };
+        Routine.Clean(odd2);
+        Check(odd2.WakeTimes == null && odd2.SleepTimes[0] == null && odd2.SleepTimes[6] == "23:00" && odd2.RoutineDays.Length == 1, "routine: odd settings put right");
+        var copy2 = rs.Copy(); copy2.WakeTimes[1] = "04:00"; Check(rs.WakeTimes[1] == "07:00", "routine: a copy of the settings has its own times");
+        // The guide asks for them, on a page of its own (a separate data folder).
+        z.StartGuide(); var g = Get(z, "guide");
+        g.GetType().GetField("Step").SetValue(g, 3); Call(z, "Draw"); var gt = WinTexts(z);
+        Check(gt.Contains("起きる・寝る時刻") && gt.Contains("4 / 5") && gt.Contains("月曜日") && gt.Contains("日曜日") && gt.Contains("毎日"), "guide: wake and sleep page");
+        var gw = (string[])g.GetType().GetField("Wake").GetValue(g); var gs = (string[])g.GetType().GetField("Sleep").GetValue(g);
+        for (int i = 0; i < 7; i++) { gw[i] = times[i]; gs[i] = "23:30"; }
+        Call(z, "Draw"); if (shots != null) GuideShot(z, shots + "\\guide-routine.png");
+        Press(z, "毎日 寝る なし"); Check(gs.All(x => x == null), "guide: none for every day at once");
+        for (int i = 0; i < 7; i++) gs[i] = i == 5 || i == 6 ? "01:00" : "23:30";
+        Press(z, "次へ"); gt = WinTexts(z); Check(gt.Contains("5 / 5") && gt.Contains("平日（月〜金） 07:00、土日 09:00") && gt.Any(x => x.Contains("01:00")), "guide: summary has the times");
+        if (shots != null) GuideShot(z, shots + "\\guide-5.png");
+        Save(z, new List<Entry> { single }); Press(z, "始める");
+        var zs = AppSettings.Load(dir);
+        Check(Routine.Same(Routine.Week(zs, Routine.Wake), times) && Routine.Week(zs, Routine.Sleep)[5] == "01:00" && E(z).Count == 1 && E(z)[0].Id == single.Id, "guide: times saved in the settings, no events made");
+        // Settings show the same times, and change them.
+        Set(z, "page", 5); gt = Texts(z); Check(gt.Contains("起きる・寝る時刻") && gt.Contains("予定のアイコン"), "settings: wake and sleep group, strip icon row");
+        Click(z, "毎日 起きる なし"); zs = AppSettings.Load(dir);
+        Check(Routine.Week(zs, Routine.Wake).All(x => x == null) && Routine.Week(zs, Routine.Sleep)[5] == "01:00", "settings: wake times cleared");
+        if (shots != null) Shot5(z, shots + "\\v240-settings-routine.png");
+        Click(z, "予定のアイコン 表示する"); Check(AppSettings.Load(dir).StripIcon, "settings: strip icon on");
+        Click(z, "予定のアイコン 表示しない"); Check(!AppSettings.Load(dir).StripIcon, "settings: strip icon off");
+        z.Close();
+
+        // Double click on a calendar day opens the schedule of that day.
+        Set(d, "entries", new List<Entry> { lesson }); Set(d, "page", 2); Set(d, "selectedDay", today); Set(d, "month", new DateTime(today.Year, today.Month, 1)); Call(d, "Draw");
+        var target = new DateTime(today.Year, today.Month, 20); string cellName = target.ToString("M月d日", ja);
+        System.Windows.Controls.Button cellButton = null; Action<DependencyObject> walk = null;
+        walk = x => { var b = x as System.Windows.Controls.Button; if (b != null && (System.Windows.Automation.AutomationProperties.GetName(b) ?? "").StartsWith(cellName)) cellButton = b; foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk(d);
+        var press = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+        typeof(System.Windows.Input.MouseButtonEventArgs).GetProperty("ClickCount").GetSetMethod(true).Invoke(press, new object[] { 2 });
+        cellButton.RaiseEvent(press);
+        Check(press.Handled && (int)Get(d, "page") == 4 && (DateTime)Get(d, "scheduleDay") == target, "calendar: double click opens the day's schedule");
+        // The tour: pressing a colour uses it.
+        var changes = ((Array)typeof(Dayledge).GetField("Changes", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null)).Cast<object>().ToList();
+        var themePage = changes.First(c => (string)c.GetType().GetField("Title").GetValue(c) == "テーマカラーを選べます");
+        var listType = typeof(List<>).MakeGenericType(changes[0].GetType()); var tourList = (System.Collections.IList)Activator.CreateInstance(listType); tourList.Add(themePage);
+        Set(d, "settings", new AppSettings()); Set(d, "tour", tourList); Set(d, "tourStep", 0); Call(d, "Draw");
+        Check(WinTexts(d).Any(x => x.Contains("いまの色：青")), "tour: theme page says the colour");
+        Click(d, "テーマカラー 緑");
+        Check(AppSettings.Load(folder).ThemeColor == "green" && ((Theme)Get(d, "theme")).Hue.Key == "green" && Get(d, "tour") != null && WinTexts(d).Any(x => x.Contains("いまの色：緑")), "tour: pressing a colour uses it, the tour stays");
+        if (shots != null) HostShot(d, 1000, 820, shots + "\\v240-tour-theme-green.png");
+        Click(d, "テーマカラー 青"); Check(AppSettings.Load(folder).ThemeColor == null && ((Theme)Get(d, "theme")).Hue.Key == "blue", "tour: back to blue");
+        Set(d, "tour", null); File.Delete(AppSettings.PathIn(folder));
+        Set(d, "settings", keepSettings); Set(d, "entries", keep); Set(d, "page", 0); Call(d, "Draw");
+        var soon = (DispatcherTimer)Get(d, "syncSoon"); if (soon.IsEnabled) { soon.Stop(); Sync(d); }
+    }
+    /// <summary>2.4.1: more icons, wake and sleep marks, To Dos in an event.</summary>
+    static void V241(Dayledge d, string shots)
+    {
+        var folder = Path.GetDirectoryName((string)typeof(EntryStore).GetField("path", Any).GetValue(Get(d, "store")));
+        var keep = E(d); var keepSettings = Get(d, "settings");
+        var today = DateTime.Today; var mon = new DateTime(2026, 12, 7);
+        Func<Dayledge, DateTime, List<Entry>> eventsOn = (x, day) => ((IEnumerable<Entry>)typeof(Dayledge).GetMethod("EventsOn", Any).Invoke(x, new object[] { day })).ToList();
+        // Icons.
+        Func<string, string> auto = q => { var i = EntryIcons.Auto(q); return i == null ? null : i.Key; };
+        Check(EntryIcons.All.Length >= 80 && EntryIcons.Find("code").Glyph == "\uE756" && auto("ホームページの更新") == "website" && auto("Dayledge の開発") == "code" && auto("銀行に行く") == "bank",
+            "icons 2.4.1: " + EntryIcons.All.Length + " icons, a new one for programming " + auto("ホームページの更新") + auto("銀行に行く"));
+
+        // Wake and sleep times are marks of their own in the schedule, not events.
+        var rs = new AppSettings(); var wk = new string[7]; var sl = new string[7];
+        for (int i = 0; i < 7; i++) { wk[i] = "07:00"; sl[i] = "23:30"; }
+        Routine.SetWeek(rs, Routine.Wake, wk); Routine.SetWeek(rs, Routine.Sleep, sl);
+        Routine.SetDay(rs, Routine.Sleep, today.AddDays(1), "01:00"); // Late that night: drawn early the day after.
+        Set(d, "settings", rs); Set(d, "entries", new List<Entry>()); Set(d, "page", 4); Set(d, "scheduleOffset", 6 * 52.0); Set(d, "scheduleJump", false);
+        Set(d, "scheduleDay", today); var tx = Texts(d);
+        Check(tx.Contains("起きる  07:00") && tx.Contains("寝る  23:30") && tx.Any(x => x.Contains("起きる 07:00・寝る 23:30")) && eventsOn(d, today).Count == 0, "routine: marks and the day's words, no events");
+        Set(d, "scheduleDay", today.AddDays(1)); tx = Texts(d);
+        Check(tx.Contains("起きる  07:00") && !tx.Contains("寝る  23:30") && !tx.Contains("寝る  01:00"), "routine: going to bed after midnight is not drawn that evening");
+        Set(d, "scheduleDay", today.AddDays(2)); tx = Texts(d);
+        Check(tx.Contains("寝る  01:00") && tx.Contains("寝る  23:30"), "routine: but early the day after");
+        // The dialog of a mark: this day only or every week, and back to the weekly time.
+        var rw = new Window(); int scope = -1; string wd = RepeatKind.DayNames[(int)today.AddDays(1).DayOfWeek] + "曜日";
+        rw.Content = d.RoutineDayContent(rw, today.AddDays(1), Routine.Sleep, "01:00", x => { }, x => scope = x, () => { }, () => { });
+        rw.Width = 400; rw.SizeToContent = SizeToContent.Height; rw.ShowInTaskbar = false; rw.Left = -5000; rw.Show();
+        var rt = WinTexts(rw);
+        Check(rt.Contains("寝る時刻") && rt.Contains("変える範囲") && rt.Contains("毎週" + wd) && rt.Contains("毎週の時刻に戻す"), "routine: the day's dialog, with going back");
+        Press(rw, "変える範囲 毎週" + wd); Check(scope == 1, "routine: every week chosen");
+        if (shots != null) BoxShot(d, rw, 400, shots + "\\v241-routine-day.png");
+        rw.Close();
+        // 2.4.0 kept them as repeating events: they move into the settings once, and leave the data (a separate data folder).
+        var mdir = Path.Combine(folder, "v241-move"); if (Directory.Exists(mdir)) Directory.Delete(mdir, true); Directory.CreateDirectory(mdir);
+        var plain = new Entry { Id = Guid.NewGuid(), Title = "単発", IsEvent = true, Date = mon, Time = "10:00" };
+        new EntryStore(Path.Combine(mdir, "entries.json")).Save(new List<Entry> {
+            new Entry { Id = Guid.NewGuid(), Title = "起きる", IsEvent = true, Date = mon.AddDays(-14), Time = "06:30", Repeat = RepeatKind.Days, RepeatDays = RepeatKind.Weekdays, Routine = Routine.Wake },
+            new Entry { Id = Guid.NewGuid(), Title = "起きる", IsEvent = true, Date = mon.AddDays(-14), Time = "08:00", Repeat = RepeatKind.Days, RepeatDays = 0x41, Routine = Routine.Wake },
+            new Entry { Id = Guid.NewGuid(), Title = "寝る", IsEvent = true, Date = mon.AddDays(-14), Time = "23:00", Repeat = RepeatKind.Daily, Routine = Routine.Sleep },
+            plain });
+        var mz = Open(mdir); var ms = AppSettings.Load(mdir);
+        Check(E(mz).Count == 1 && E(mz)[0].Id == plain.Id && new EntryStore(Path.Combine(mdir, "entries.json")).Load().Count == 1
+            && Routine.On(ms, Routine.Wake, mon) == "06:30" && Routine.On(ms, Routine.Wake, mon.AddDays(-1)) == "08:00" && Routine.On(ms, Routine.Sleep, mon) == "23:00",
+            "routine: 2.4.0 events move into the settings");
+        mz.Close();
+
+        // To Dos in an event (a separate data folder).
+        var tdir = Path.Combine(folder, "v241-tasks"); if (Directory.Exists(tdir)) Directory.Delete(tdir, true);
+        var y = Open(tdir); int? answer = 0; y.askRepeatScope = (ow, verb) => answer;
+        Func<Entry, Entry, bool> commit = (o, e) => (bool)typeof(Dayledge).GetMethod("CommitEdit", Any).Invoke(y, new object[] { o, e, y });
+        Func<Entry, bool> remove = o => (bool)typeof(Dayledge).GetMethod("CommitDelete", Any).Invoke(y, new object[] { o, y });
+        Func<DateTime, Entry> dayOf = x => eventsOn(y, x).First();
+        Func<string, Entry> named = n => E(y).First(x => x.Title == n);
+        var series = new Entry { Id = Guid.NewGuid(), Title = "英会話", IsEvent = true, Date = mon, Time = "19:00", EndTime = "20:00", Repeat = RepeatKind.Weekly };
+        Func<string, DateTime, Guid?, Entry> task = (n, dd, ev) => new Entry { Id = Guid.NewGuid(), Title = n, Notes = "", Time = "", Date = dd, EventId = ev };
+        var words = task("単語を覚える", mon, series.Id); var homework = task("宿題", mon.AddDays(7), series.Id); var other = task("ほか", mon, null);
+        Save(y, new List<Entry> { series.Copy(), words, homework, other });
+        Check(y.TasksOf(dayOf(mon)).Select(x => x.Title).SequenceEqual(new[] { "単語を覚える" }) && y.TasksOf(dayOf(mon.AddDays(7))).Single().Title == "宿題"
+            && y.EventOf(words).Title == "英会話" && y.EventOf(other) == null, "tasks: each day of a repeating event has its own");
+        // The event editor: the day's To Dos, checked and added there, saved with the event.
+        Func<Entry, bool, DateTime?, Window> editor = null; Entry got = null;
+        editor = (entry, isEvent, date) =>
+        {
+            var ew = new Window(); got = null;
+            ew.Content = typeof(Dayledge).GetMethod("EditorContent", Any).Invoke(y, new object[] { ew, entry, isEvent, date, (Action<Entry>)(x => got = x), null, null });
+            ew.Width = 444; ew.SizeToContent = SizeToContent.Height; ew.ShowInTaskbar = false; ew.Left = -5000; ew.Show(); return ew;
+        };
+        var w = editor(dayOf(mon), true, mon);
+        Check(WinTexts(w).Contains("やること（To Do）") && WinTexts(w).Contains("単語を覚える"), "tasks: in the event editor");
+        var box = LogicalChildren(w).OfType<System.Windows.Controls.TextBox>().First(x => System.Windows.Automation.AutomationProperties.GetName(x) == "やることを入力");
+        box.Text = "発音の練習"; Press(w, "やることを追加"); box.Text = "  "; Press(w, "やることを追加");
+        Press(w, "完了にする 単語を覚える");
+        Check(WinTexts(w).Contains("発音の練習") && y.editorTasks.Count == 2 && y.editorTasks.First(x => x.Title == "単語を覚える").Done && !named("単語を覚える").Done,
+            "tasks: added and checked in the editor, not saved before the event");
+        if (shots != null) BoxShot(y, w, 444, shots + "\\v241-editor-tasks.png");
+        Press(w, "保存"); answer = 0; commit(dayOf(mon), got); w.Close();
+        var one = E(y).Single(x => x.IsEvent && x.Repeat == RepeatKind.None); var onMon = y.TasksOf(dayOf(mon));
+        Check(dayOf(mon).Id == one.Id && onMon.Count == 2 && onMon.All(x => x.Date == mon && x.EventId == one.Id) && named("単語を覚える").Done
+            && y.TasksOf(dayOf(mon.AddDays(7))).Single().Title == "宿題" && E(y).Count == 6, "tasks: this day only, its To Dos go with it");
+        y.editorTasks = null; w = editor(one, true, mon); Press(w, "削除 発音の練習"); Press(w, "保存"); commit(one, got); w.Close();
+        Check(!E(y).Any(x => x.Title == "発音の練習") && E(y).Count == 5, "tasks: removed in the editor");
+        // Moving an event takes its To Dos along; deleting it leaves them as they are.
+        y.editorTasks = null; var moved = one.Copy(); moved.Date = mon.AddDays(1); commit(one, moved);
+        Check(named("単語を覚える").Date == mon.AddDays(1) && y.EventOf(named("単語を覚える")).Id == one.Id, "tasks: they move with the event");
+        answer = 2; var occ = dayOf(mon.AddDays(7)); var shifted = occ.Copy(); shifted.Date = mon.AddDays(8); commit(occ, shifted);
+        Check(named("宿題").Date == mon.AddDays(8) && y.EventOf(named("宿題")).Id == series.Id, "tasks: and with a whole series");
+        answer = 1; remove(eventsOn(y, mon.AddDays(8)).First(x => x.Id == series.Id));
+        Check(named("宿題").EventId == null && named("宿題").Date == mon.AddDays(8), "tasks: a deleted event leaves its To Dos");
+        // The To Do editor: the events of its day to give it to.
+        w = editor(named("単語を覚える"), false, mon.AddDays(1));
+        Check(WinTexts(w).Contains("予定（省略可）") && Buttons(w).Any(x => System.Windows.Automation.AutomationProperties.GetName(x) == "予定 19:00 英会話（選択中）"), "tasks: the To Do editor shows its event");
+        if (shots != null) BoxShot(y, w, 444, shots + "\\v241-todo-event.png");
+        Press(w, "予定 なし"); Press(w, "保存"); Check(got != null && got.EventId == null, "tasks: taken out of the event");
+        Press(w, "予定 19:00 英会話"); got = null; Press(w, "保存"); Check(got != null && got.EventId.HasValue && eventsOn(d, mon.AddDays(1)).Count == 0 && new[] { one.Id, series.Id }.Contains(got.EventId.Value), "tasks: given to an event of its day (the series goes on that day too)");
+        w.Close(); y.Close();
+
+        // The tour of 2.4.1.
+        var changes = ((Array)typeof(Dayledge).GetField("Changes", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null)).Cast<object>().ToList();
+        var mine241 = changes.Where(c => (string)c.GetType().GetField("Version").GetValue(c) == "2.4.1").ToList();
+        var tourList = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(changes[0].GetType()));
+        foreach (var c in mine241) tourList.Add(c);
+        Set(d, "tour", tourList);
+        for (int i = 0; i < mine241.Count; i++)
+        {
+            Set(d, "tourStep", i); Call(d, "Draw"); var tt = WinTexts(d);
+            Check(mine241.Count == 2 && tt.Contains((i + 1) + " / 2") && tt.Any(x => x.Contains("2.4.1 の新しいところ")), "tour: 2.4.1 page " + (i + 1));
+            if (shots != null) HostShot(d, 1000, 820, shots + "\\v241-tour-" + (i + 1) + ".png");
+        }
+        Set(d, "tour", null);        // Shown in the views: under the event with a count, and the event by the To Do.
+        var talk = new Entry { Id = Guid.NewGuid(), Title = "英会話", IsEvent = true, Date = today, Time = "19:00", EndTime = "20:00", Color = "pink" };
+        var t1 = new Entry { Id = Guid.NewGuid(), Title = "単語テスト", Notes = "", Time = "", Date = today, EventId = talk.Id, Done = true };
+        var t2 = new Entry { Id = Guid.NewGuid(), Title = "音読", Notes = "", Time = "", Date = today, EventId = talk.Id };
+        var t3 = new Entry { Id = Guid.NewGuid(), Title = "買い物", Notes = "", Time = "", Date = today };
+        Set(d, "entries", new List<Entry> { talk, t1, t2, t3 }); Set(d, "page", 0); tx = Texts(d);
+        Check(tx.Any(x => x.Contains("To Do 1/2")) && tx.Count(x => x == "音読") >= 2 && tx.Any(x => x.Contains("予定：19:00 英会話")) && tx.Any(x => x.Contains("起きる 07:00")),
+            "tasks: today shows the count, the To Dos under the event, the event of a To Do; the wake time");
+        if (shots != null) HostShot(d, 1100, 1000, shots + "\\v241-today.png");
+        Set(d, "page", 4); Set(d, "scheduleDay", today); Set(d, "scheduleOffset", 6 * 52.0); tx = Texts(d);
+        Check(tx.Any(x => x.Contains("・To Do 1/2")), "tasks: the count in the schedule");
+        if (shots != null) HostShot(d, 1300, 1900, shots + "\\v241-schedule.png");
+        // Saved only when set; sync sees it.
+        var jpath = Path.Combine(folder, "v241-test.json"); var js = new EntryStore(jpath); js.Save(new List<Entry> { t1, t3 }); var jj = File.ReadAllText(jpath); var jb = js.Load();
+        Check(jb[0].EventId == talk.Id && jb[1].EventId == null && jj.Split(new[] { "\"EventId\"" }, StringSplitOptions.None).Length == 2, "data: the event of a To Do saved, nothing when none");
+        File.Delete(jpath);
+        var t1old = t1.Copy(); t1old.EventId = null;
+        Check(SyncMerge.Detect(new[] { new SyncRecord { Id = t1.Id, Stamp = 5, Entry = t1old } }, new List<Entry> { t1 })[t1.Id].Stamp > 5, "sync: giving a To Do to an event is a change");
+        var mine = new Dictionary<Guid, SyncRecord> { { t1.Id, new SyncRecord { Id = t1.Id, Stamp = 9, Entry = t1 } } };
+        SyncMerge.Merge(mine, new[] { new SyncRecord { Id = t1.Id, Stamp = 9, Entry = t1old } });
+        Check(mine[t1.Id].Entry.EventId == talk.Id, "sync: an older version does not erase the event of a To Do");
+        Set(d, "settings", keepSettings); Set(d, "entries", keep); Set(d, "page", 0); Call(d, "Draw");
+        var soon = (DispatcherTimer)Get(d, "syncSoon"); if (soon.IsEnabled) { soon.Stop(); Sync(d); }
+    }    static void BoxShot(Dayledge d, Window w, int width, string file)
+    {
+        w.UpdateLayout(); var v = (FrameworkElement)w.Content; int height = (int)v.ActualHeight + 46; w.Content = null;
+        var holder = new System.Windows.Controls.Border { Background = ((Theme)Get(d, "theme")).Canvas, Child = v, Width = width };
+        PageShot(holder, width, height, file); holder.Child = null; w.Content = v;
+    }    static void HostShot(Dayledge d, int w, int h, string file)
+    {
+        var v = (FrameworkElement)d.Content; d.Content = null;
+        var host = new System.Windows.Controls.Border { Width = w, Height = h, Child = v, Background = ((Theme)Get(d, "theme")).Canvas };
+        PageShot(host, w, h, file); host.Child = null; d.Content = v;
+    }
+    static List<object> LogicalChildren(Window w)
+    {
+        var list = new List<object>(); Action<DependencyObject> walk = null;
+        walk = x => { list.Add(x); foreach (var y in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) walk(y); };
+        walk((DependencyObject)w.Content); return list;
     }
     static string shotDir;
     static void EditorShot(Window w) { var v = (FrameworkElement)w.Content; var r = new RenderTargetBitmap((int)v.ActualWidth + 46, (int)v.ActualHeight + 46, 96, 96, PixelFormats.Pbgra32); r.Render(v); var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(r)); using (var s = File.Create(shotDir + "\\editor.png")) p.Save(s); }
@@ -483,13 +956,16 @@ internal static class SyncTest
         Guide(a, args[0]);
         Strip(a, args[0]);
         shotDir = args[0]; Durations(a);
+        V240(a, args[0]);
+        V240b(a, args[0]);
+        V241(a, args[0]);
         Check(lastScope == GoogleDrive.Scope, "only drive.appdata requested");
         WaitAny(b.ConnectAsync()); Sync(a);
         Check(T(a) == "A1,B1" && T(b) == "A1,B1" && files.Count == 2, "first connect merges both (paging)");
         Check(!Encoding.UTF8.GetString(File.ReadAllBytes(root + "\\a\\google-login.dat")).Contains("RefreshToken"), "login encrypted");
         Shot(a, args[0] + "\\page-on.png"); Links(a, "connected");
         int u = uploads; Sync(a); Sync(b); Check(uploads == u, "no change: no upload");
-        Put(a, "A1", "A1x"); Both(a, b); Check(T(b) == "A1x,B1", "edit travels");
+        Put(a, "A1", "A1x"); Both(a, b); Check(T(b) == "A1x,B1", "edit travels: a=" + T(a) + " b=" + T(b) + " ea=" + Err(a) + " eb=" + Err(b));
         var x1 = E(b).First(e => e.Title == "A1x"); Check(x1.IsEvent && x1.Time == "10:30" && x1.Notes == "メモ" && x1.Date == DateTime.Today, "all fields travel");
         Save(a, E(a).Select(x => x.Title == "A1x" ? new Entry { Id = x.Id, Title = x.Title, Date = x.Date, IsEvent = true, Time = x.Time, EndTime = "11:45", Notes = x.Notes } : x).ToList()); Both(a, b);
         Check(E(b).First(e => e.Title == "A1x").EndTime == "11:45", "end time travels");

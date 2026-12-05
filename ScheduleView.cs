@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -151,7 +151,7 @@ internal sealed partial class Dayledge
         DockPanel.SetDock(controls, Dock.Right);
         toolbar.Children.Add(controls);
 
-        var events = entries.Where(e => InSchedule(e, day)).ToList();
+        var events = EventsOn(day).Where(e => !e.NotInSchedule).ToList();
         var timed = events.Where(e => !string.IsNullOrEmpty(e.Time)).ToList();
         var heading = new StackPanel();
         var date = new StackPanel { Orientation = Orientation.Horizontal };
@@ -170,14 +170,15 @@ internal sealed partial class Dayledge
         int busy = BusyMinutes(timed);
         string summary = timed.Count == 0 ? "時間の決まった予定はありません"
             : "時間の決まった予定 " + timed.Count + " 件" + (busy > 0 ? "・予定が入っている時間 " + Duration(busy) : "");
-        heading.Children.Add(Label(summary, 13, theme.Muted));
+        string routine = RoutineText(day);
+        heading.Children.Add(Label(summary + (routine == null ? "" : "　" + routine), 13, theme.Muted));
         toolbar.Children.Add(heading);
         content.Children.Add(toolbar);
 
         var allDay = events.Where(e => string.IsNullOrEmpty(e.Time))
             .Concat(entries.Where(e => !e.IsEvent && IsDay(e, day)).OrderBy(e => e.Done).ThenByDescending(e => e.Priority))
             .ToList();
-        int calendarOnly = entries.Count(e => e.IsEvent && e.NotInSchedule && IsDay(e, day));
+        int calendarOnly = EventsOn(day).Count(e => e.NotInSchedule);
         if (calendarOnly > 0)
         {
             var note = Label("カレンダーだけに表示する予定が " + calendarOnly + " 件あります。", 12, theme.Muted);
@@ -290,6 +291,9 @@ internal sealed partial class Dayledge
         var layer = new Canvas();
         Grid.SetColumn(layer, 1);
         grid.Children.Add(layer);
+        // 2.4.1: the wake and sleep times, as marks of their own under and over the events.
+        var routineSizes = new List<Action<double>>();
+        AddRoutineMarks(day, layer, routineSizes);
         var blocks = PlaceBlocks(timed);
         var placed = new List<KeyValuePair<FrameworkElement, Block>>();
         foreach (var block in blocks)
@@ -321,6 +325,7 @@ internal sealed partial class Dayledge
                 item.Key.Width = Math.Max(0, lane - 3);
             }
             if (nowLine != null) nowLine.Width = width + 5;
+            foreach (var size in routineSizes) size(width);
         };
         return grid;
     }
@@ -337,7 +342,7 @@ internal sealed partial class Dayledge
     {
         var entry = block.Entry;
         var button = Button(null, () => Edit(entry, true, entry.Date), card: true);
-        button.Background = theme.Tint;
+        button.Background = theme.EntryTint(entry.Color); // 2.4.0: the event's own colour.
         button.MinHeight = 0;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         ShowEventBlock(button, entry, block.Start, block.End, block.Open);
@@ -353,19 +358,23 @@ internal sealed partial class Dayledge
         string range = open ? Clock(start) : Clock(start) + "–" + Clock(end);
         // Each event shows how long it lasts (2.2.3); while dragged, the length follows.
         string length = open ? "" : "（" + DurationText(end - start) + "）";
+        // 2.4.1: how many of its To Dos are done.
+        var tasks = TasksOf(entry);
+        string count = TaskCount(entry);
+        if (count.Length > 0) count = "・" + count;
         var words = new StackPanel();
         if (height < 40)
         {
-            var line = Label(range + length + "  " + entry.Title, 12, theme.Ink, FontWeights.SemiBold);
+            var line = Label(range + length + "  " + entry.Title + (count.Length > 0 ? "  " + count : ""), 12, theme.Ink, FontWeights.SemiBold);
             line.TextTrimming = TextTrimming.CharacterEllipsis;
-            words.Children.Add(line);
+            words.Children.Add(WithIcon(entry, line, 12));
         }
         else
         {
             var title = Label(entry.Title, 13, theme.Ink, FontWeights.SemiBold);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            words.Children.Add(title);
-            words.Children.Add(Label(range + length, 11, theme.Muted));
+            words.Children.Add(WithIcon(entry, title, 13));
+            words.Children.Add(Label(range + length + count, 11, theme.Muted));
             if (height >= 80 && !string.IsNullOrWhiteSpace(entry.Notes))
             {
                 var notes = Label(entry.Notes, 11, theme.Muted);
@@ -375,7 +384,7 @@ internal sealed partial class Dayledge
                 words.Children.Add(notes);
             }
         }
-        var bar = new Border { Width = 3, Background = theme.Accent, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 7, 0) };
+        var bar = new Border { Width = 3, Background = theme.EntryInk(entry.Color), CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 7, 0) };
         var row = new DockPanel();
         row.Children.Add(bar);
         row.Children.Add(words);
@@ -385,6 +394,7 @@ internal sealed partial class Dayledge
         button.VerticalContentAlignment = height < 40 ? VerticalAlignment.Center : VerticalAlignment.Top;
         button.ToolTip = entry.Title + "\n" + (open ? range + "（終了時刻なし）" : range + length)
             + (string.IsNullOrWhiteSpace(entry.Notes) ? "" : "\n" + entry.Notes)
+            + string.Concat(tasks.Select(task => "\n" + (task.Done ? "☑ " : "☐ ") + task.Title))
             + "\n上下の端をドラッグして長さを、長押ししてから上下に動かして時刻を変えられます。";
         Canvas.SetTop(button, start * HourHeight / 60 + 1);
     }
@@ -517,13 +527,10 @@ internal sealed partial class Dayledge
             }
             if (finished == DragKind.None) return;
             if (start == block.Start && end == block.End) { restore(); return; }
-            var moved = new Entry
-            {
-                Id = entry.Id, Title = entry.Title, Notes = entry.Notes, Date = entry.Date, IsEvent = entry.IsEvent, Done = entry.Done,
-                Priority = entry.Priority, NotInSchedule = entry.NotInSchedule, Time = Clock(start),
-                EndTime = block.Open && finished != DragKind.Bottom ? entry.EndTime : Clock(end)
-            };
-            if (!Save(entries.Select(item => item.Id == entry.Id ? moved : item).ToList(), this)) restore();
+            var moved = entry.Copy(); // Every field, the colour and icon too (2.4.0).
+            moved.Time = Clock(start);
+            moved.EndTime = block.Open && finished != DragKind.Bottom ? entry.EndTime : Clock(end);
+            if (!CommitEdit(entry, moved, this)) restore(); // A repeating event asks which days (2.4.0).
         };
         button.LostMouseCapture += (sender, args) =>
         {
@@ -546,6 +553,19 @@ internal sealed partial class Dayledge
         if (y < 24) viewer.ScrollToVerticalOffset(viewer.VerticalOffset - 12);
         else if (y > viewer.ViewportHeight - 24) viewer.ScrollToVerticalOffset(viewer.VerticalOffset + 12);
     }
+    /// <summary>The title with the icon of the event before it (2.4.0).</summary>
+    private FrameworkElement WithIcon(Entry entry, TextBlock text, double size)
+    {
+        var icon = EntryIcons.For(entry);
+        if (icon == null) return text;
+        var row = new DockPanel();
+        var mark = Glyph(icon.Glyph, theme.EntryInk(entry.Color), size);
+        mark.Margin = new Thickness(0, 0, 5, 0);
+        row.Children.Add(mark);
+        row.Children.Add(text);
+        return row;
+    }
+
     private bool InSchedule(Entry entry, DateTime day)
     {
         return entry.IsEvent && !entry.NotInSchedule && IsDay(entry, day);
@@ -554,7 +574,7 @@ internal sealed partial class Dayledge
     /// <summary>A short look at today's schedule for the today page.</summary>
     private void AddTodaySchedule(DateTime today)
     {
-        var blocks = PlaceBlocks(entries.Where(e => InSchedule(e, today)));
+        var blocks = PlaceBlocks(EventsOn(today).Where(e => !e.NotInSchedule));
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         var open = Button("スケジュールを開く", () => ShowSchedule(today));
         DockPanel.SetDock(open, Dock.Right);
@@ -563,6 +583,13 @@ internal sealed partial class Dayledge
         content.Children.Add(header);
         var body = new StackPanel { Margin = new Thickness(15, 13, 15, 13) };
         content.Children.Add(Card(body, new Thickness(0, 0, 0, 20)));
+        string routine = RoutineText(today);
+        if (routine != null)
+        {
+            var times = Label(routine, 12, theme.Muted);
+            times.Margin = new Thickness(0, 0, 0, 8);
+            body.Children.Add(times);
+        }
         if (blocks.Count == 0)
         {
             body.Children.Add(Label("時間の決まった予定はありません。", 13, theme.Muted));
@@ -589,7 +616,7 @@ internal sealed partial class Dayledge
         {
             var piece = new Border
             {
-                Height = 18, CornerRadius = new CornerRadius(3), Background = block.End <= minute ? theme.Muted : theme.Accent,
+                Height = 18, CornerRadius = new CornerRadius(3), Background = block.End <= minute ? theme.Muted : theme.EntryInk(block.Entry.Color),
                 Opacity = block.End <= minute ? 0.45 : 1, ToolTip = TimeRange(block.Entry) + " " + block.Entry.Title
             };
             bar.Children.Add(piece);

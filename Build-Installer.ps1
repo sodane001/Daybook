@@ -1,4 +1,4 @@
-﻿param([string] $Version = '2.3.3')
+﻿param([string] $Version = '2.4.1')
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') {
@@ -10,14 +10,13 @@ if ($parts[0] -gt 255 -or $parts[1] -gt 255 -or $parts[2] -gt 65535) {
 }
 
 $upgradeCode = '{1DF51CC6-16AF-47EC-9936-8E59D25D7084}'
-$identityName = "$upgradeCode/$Version"
 $replacementCeiling = $Version
-$replacementFlags = 0
+# 2.4.1: the same version replaces itself too (512 = the ceiling is in the range), so a new build of one version installs over the last.
+$replacementFlags = 512
 if ($Version -eq '1.0.0') {
     # This release reuses the display version and replaces the original 1.0.0 and 1.1.0 packages.
-    $identityName = "$identityName/taskbar-visibility-launch"
     $replacementCeiling = '1.1.0'
-    $replacementFlags = 512 # Include the ceiling in the replacement range.
+    # The ceiling is in the range here too.
 }
 # MSI needs three parts: 1.0.1 to 1.0.9 were the releases called 1.01 to 1.09.
 $displayVersion = if ($parts[0] -eq 1 -and $parts[1] -eq 0 -and $parts[2] -gt 0 -and $parts[2] -lt 10) { '1.0' + $parts[2] } else { $Version }
@@ -30,14 +29,10 @@ if ([version] $Version -gt [version] '1.0.0' -and [version] $Version -lt [versio
 }
 else { $upgradeRows += "$upgradeCode|$replacementCeiling|||2||NEWERDAYLEDGE" }
 $upgradeRows = $upgradeRows -join "`r`n"
-$hasher = [Security.Cryptography.SHA256]::Create()
-try {
-    $identity = [Text.Encoding]::ASCII.GetBytes($identityName)
-    $productCode = [guid]::new([byte[]] ($hasher.ComputeHash($identity)[0..15])).ToString('B').ToUpperInvariant()
-}
-finally {
-    $hasher.Dispose()
-}
+# 2.4.1: every build is a product of its own. Before, one version always had the same product code, so a second build
+# of the same version could not be installed over the first ("another version of this product is already installed").
+# Running the very same file again opens the maintenance page instead (reinstall or uninstall).
+$productCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $packageCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $output = Join-Path $PSScriptRoot 'DayledgeSetup.msi'
 $stage = Join-Path $env:TEMP ('DayledgeSetup-' + [guid]::NewGuid().ToString('N'))
@@ -382,6 +377,7 @@ CostInitialize||800
 FileCost||900
 CostFinalize||1000
 Ready|NOT Installed|1200
+Maintenance|Installed AND NOT REMOVE|1210
 Progress||1250
 CloseDayledge||1260
 ExecuteAction||1300
@@ -402,6 +398,8 @@ Dialog|HCentering|VCentering|Width|Height|Attributes|Title|Control_First|Control
 s72|i2|i2|i2|i2|i4|L128|s50|S50|S50
 Dialog|Dialog
 Ready|50|50|392|229|3|Dayledge セットアップ|InstallButton|InstallButton|CancelButton
+Maintenance|50|50|392|229|3|Dayledge セットアップ|RepairButton|RepairButton|CancelButton
+ConfirmRemove|50|50|392|229|3|Dayledge セットアップ|BackButton|BackButton|BackButton
 Progress|50|50|392|229|1|Dayledge セットアップ|CancelButton|CancelButton|CancelButton
 Complete|50|50|392|229|3|Dayledge セットアップ|FinishButton|FinishButton|FinishButton
 Failed|50|50|392|229|3|Dayledge セットアップ|CloseButton|CloseButton|CloseButton
@@ -414,7 +412,16 @@ s72|s50|s20|i2|i2|i2|i2|i4|S50|L0|S50|L50
 Control|Dialog_|Control
 Ready|Heading|Text|24|83|344|24|3||{\HeadingText}Dayledge をインストール||
 Ready|Body|Text|24|113|344|27|3||このユーザーのスタートメニューに Dayledge を追加します。||
-Ready|ReplaceBody|Text|24|113|344|27|2||以前のバージョン（Daybook）を Dayledge に入れ替えます。To Do と予定は引き継がれます。||
+Ready|ReplaceBody|Text|24|113|344|27|2||インストール済みの Dayledge（または Daybook）を、このバージョンに入れ替えます。To Do と予定は引き継がれます。||
+Maintenance|Heading|Text|24|83|344|24|3||{\HeadingText}Dayledge はインストールされています||
+Maintenance|Body|Text|24|113|344|40|3||入れ直すか、アンインストールするかを選んでください。どちらでも、登録した To Do や予定はこの PC に残ります。||
+Maintenance|RepairButton|PushButton|24|197|94|22|3||入れ直す|RemoveButton|
+Maintenance|RemoveButton|PushButton|126|197|110|22|3||アンインストール|CancelButton|
+Maintenance|CancelButton|PushButton|298|197|70|22|3||キャンセル|RepairButton|
+ConfirmRemove|Heading|Text|24|83|344|24|3||{\HeadingText}Dayledge をアンインストールしますか？||
+ConfirmRemove|Body|Text|24|113|344|40|3||スタートメニューと Windows の起動時の自動起動から Dayledge を外し、アプリを削除します。登録した To Do や予定はこの PC に残ります。||
+ConfirmRemove|RemoveNowButton|PushButton|170|197|120|22|3||アンインストールする|BackButton|
+ConfirmRemove|BackButton|PushButton|298|197|70|22|3||戻る|RemoveNowButton|
 Ready|Location|Text|24|150|344|15|3||インストール先||
 Ready|Path|Text|24|164|344|24|131075||[INSTALLDIR]||
 Ready|InstallButton|PushButton|195|197|94|22|3||インストール|CancelButton|
@@ -435,7 +442,7 @@ ConfirmCancel|Prompt|Text|18|15|241|26|3||セットアップをキャンセル�
 ConfirmCancel|StopButton|PushButton|88|58|79|22|3||キャンセルする|ContinueButton|
 ConfirmCancel|ContinueButton|PushButton|175|58|84|22|3||続ける|StopButton|
 '@
-        $brandControls = foreach ($dialog in 'Ready', 'Progress', 'Complete', 'Failed') {
+        $brandControls = foreach ($dialog in 'Ready', 'Maintenance', 'ConfirmRemove', 'Progress', 'Complete', 'Failed') {
             "$dialog|Banner|Bitmap|0|0|392|68|1||SetupBanner||"
             "$dialog|BottomLine|Line|0|189|392|1|1||||"
         }
@@ -447,6 +454,14 @@ s72|s50|s50|s255|S255|I2
 ControlEvent|Dialog_|Control_|Event|Argument|Condition
 Ready|InstallButton|EndDialog|Return|1|1
 Ready|CancelButton|EndDialog|Exit|1|1
+Maintenance|RepairButton|ReinstallMode|amus|1|1
+Maintenance|RepairButton|Reinstall|ALL|1|2
+Maintenance|RepairButton|EndDialog|Return|1|3
+Maintenance|RemoveButton|NewDialog|ConfirmRemove|1|1
+Maintenance|CancelButton|EndDialog|Exit|1|1
+ConfirmRemove|RemoveNowButton|Remove|ALL|1|1
+ConfirmRemove|RemoveNowButton|EndDialog|Return|1|2
+ConfirmRemove|BackButton|NewDialog|Maintenance|1|1
 Progress|CancelButton|SpawnDialog|ConfirmCancel|1|1
 ConfirmCancel|ContinueButton|EndDialog|Return|1|1
 ConfirmCancel|StopButton|EndDialog|Exit|1|1

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -25,18 +25,203 @@ internal sealed partial class Dayledge
     {
         new Change
         {
-            Version = "2.3.1", Glyph = "", Title = "画面の左に、空いている幅で開きます",
+            Version = "2.3.1", Glyph = "\uE740", Title = "画面の左に、空いている幅で開きます",
             Text = "起動すると、Dayledge は画面の左端に、タスクバーを除いた高さいっぱいで開きます。"
                 + "幅は右側にあるほかのアプリのウィンドウの手前まで広がるので、並べたまま使えます。",
             Picture = window => window.PlacementPicture()
         },
         new Change
         {
-            Version = "2.3.1", Glyph = "", Title = "アップデートの内容をお知らせします",
+            Version = "2.3.1", Glyph = "\uE946", Title = "アップデートの内容をお知らせします",
             Text = "アップデートのあと最初に開いたときに、そのバージョンで変わったところだけをこのように紹介します。"
                 + "\nあとから左の「設定」の「Dayledge について」で、もう一度見られます。"
+        },
+        // 2.4.0 (a large update).
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE787", Title = "カレンダーが大きくなり、右クリックでその日の予定が見られます",
+            Text = "カレンダーの 1 日の欄を縦に広げ、1 日に 3 件まで、色とアイコンつきで表示します。"
+                + "\n日付を右クリックすると、その日の予定と To Do がその場で開きます。そこから予定の編集や追加、スケジュールへの移動もできます。"
+                + "\n日付をダブルクリックすると、その日のスケジュールが開きます。",
+            Picture = window => window.SampleRows("右クリックで表示する例", window.SampleEntries())
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE8EE", Title = "予定をくり返せます",
+            Text = "予定の編集画面の「繰り返し」で、毎日・毎週・毎月・曜日を選ぶ（平日だけ、月・水・金など）から選べます。"
+                + "\nくり返す予定を変えたり削除したりするときは、「この予定だけ」「これ以降の予定」「すべての予定」から選べます。",
+            Picture = window => window.RepeatPicture()
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uED39", Title = "起きる時刻と寝る時刻を、曜日ごとに決められます",
+            Text = "「設定」の「起きる・寝る時刻」で、曜日ごとに何時に起きて何時に寝るかを設定できます。"
+                + "スケジュールに「起きる」「寝る」の印と、寝ている時間の色で表示します。印を押すと、その日だけ変えることもできます。"
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE790", Title = "予定や To Do に色をつけられます",
+            Text = "予定や To Do を編集するときに、赤・オレンジ・黄・黄緑・緑・水色・青・紫・ピンク・茶の 10 色から選べます。"
+                + "色はスケジュール、カレンダー、今日の画面、タスクバーの一覧に出ます。色を選ばない予定は、テーマカラーになります。",
+            Picture = window => window.ColorPicture()
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE76E", Title = "予定の名前に合わせて、アイコンが自動でつきます",
+            Text = "「宿題」「パソコン」「ゲーム」「ランチ」「歯医者」など、たくさんの言葉から、勉強・パソコン・ゲーム・食事・病院・ペット・天気など約 80 種類のアイコンを自動で選びます。アイコンは名前つきの一覧から選べます。"
+                + "\n合わないときは、編集画面の「アイコン」から手で選んだり、なしにしたりできます。",
+            Picture = window => window.SampleRows("自動でついたアイコンの例", window.SampleEntries().Skip(1).ToArray())
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE713", Title = "テーマカラーを選べます",
+            Text = "アプリ全体の色を 10 色から選べます。下の色を押すと、すぐにその色になります。あとから左の「設定」の「見た目」でも変えられます。",
+            Picture = window => window.ThemePicture()
+        },
+        new Change
+        {
+            Version = "2.4.0", Glyph = "\uE823", Title = "タスクバーの表示を、もっと細かく選べます",
+            Text = "「設定」の「タスクバーの表示」に、次のものを加えました。"
+                + "\n・今の予定だけ（そのあとの予定は出さない）、今の予定と次の予定だけ"
+                + "\n・同時に 2 つ以上の予定があるとき：すべて、あとから始まった予定だけ、先に始まった予定だけ、1 行にまとめる"
+                + "\n・表示できるもの：時計、色の印、終日の予定、メモ"
+                + "\n・予定のアイコンを表示するかどうか"
+                + "\n・文字の大きさ、太字、切り替える間隔（3〜20 秒）"
+        },
+        // 2.4.1.
+        new Change
+        {
+            Version = "2.4.1", Glyph = "\uE73A", Title = "予定の中に、やること（To Do）を作れます",
+            Text = "予定の編集画面の「やること（To Do）」に書くと、その予定の日の To Do になります。今日の画面では予定の下に並び、その場でチェックできます。"
+                + "予定の一覧やスケジュールには「To Do 1/3」のように、終わった数が出ます。"
+                + "\n反対に、To Do の編集画面の「予定」で、その日の予定に割り振ることもできます。"
+        },
+        new Change
+        {
+            Version = "2.4.1", Glyph = "\uED39", Title = "起きる・寝る時刻は、スケジュールの専用の印になりました",
+            Text = "起きる時刻と寝る時刻は、ふつうの予定ではなく、スケジュールの右側の印と、寝ている時間の色で表示します。予定の一覧やカレンダーには出ません。"
+                + "\n印を押すと、その日だけ、または毎週の時刻を変えられます。時刻はこのパソコンの設定に保存します（Google 連携では同期しません）。"
         }
     };
+
+    /// <summary>A few made-up events and To Dos for the pictures of the tour; they are never saved.</summary>
+    private Entry[] SampleEntries()
+    {
+        var today = DateTime.Today;
+        return new[]
+        {
+            new Entry { Title = "数学の宿題", IsEvent = true, Date = today, Time = "17:00", EndTime = "18:00", Color = "green" },
+            new Entry { Title = "パソコンのバックアップ", IsEvent = true, Date = today, Time = "19:00", EndTime = "19:30", Color = "teal" },
+            new Entry { Title = "ゲームのイベント周回", IsEvent = true, Date = today, Time = "21:00", EndTime = "22:00", Color = "purple" },
+            new Entry { Title = "友達とランチ", IsEvent = true, Date = today, Time = "12:00", EndTime = "13:00", Color = "orange" },
+            new Entry { Title = "歯医者の予約", IsEvent = false, Date = today, Color = "red" }
+        };
+    }
+
+    private FrameworkElement SampleRows(string caption, Entry[] items)
+    {
+        var rows = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
+        foreach (var item in items)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            var badge = IconBadge(item, 30, 15);
+            badge.Margin = new Thickness(0, 0, 10, 0);
+            row.Children.Add(badge);
+            var words = new StackPanel();
+            words.Children.Add(Label(item.Title, 13, theme.Ink, FontWeights.SemiBold));
+            var icon = EntryIcons.For(item);
+            words.Children.Add(Label((item.IsEvent ? TimeRange(item) + RepeatNote(item) : "To Do") + (icon == null ? "" : "・アイコン：" + icon.Name), 11, theme.Muted));
+            row.Children.Add(words);
+            rows.Children.Add(row);
+        }
+        var picture = new StackPanel();
+        picture.Children.Add(Card(rows, new Thickness(0)));
+        var note = Label(caption, 12, theme.Muted);
+        note.Margin = new Thickness(2, 6, 0, 0);
+        picture.Children.Add(note);
+        return picture;
+    }
+
+    private FrameworkElement ColorPicture()
+    {
+        var picture = new StackPanel();
+        var dots = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+        foreach (var hue in Palette.Hues)
+        {
+            var chip = new StackPanel { Margin = new Thickness(0, 0, 10, 6), Width = 44 };
+            var swatch = Swatch(hue.Key, 26);
+            swatch.HorizontalAlignment = HorizontalAlignment.Center;
+            chip.Children.Add(swatch);
+            var name = Label(hue.Name, 11, theme.Muted);
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            chip.Children.Add(name);
+            dots.Children.Add(chip);
+        }
+        picture.Children.Add(dots);
+        picture.Children.Add(SampleRows("色をつけた予定の例", SampleEntries().Take(3).ToArray()));
+        return picture;
+    }
+
+    /// <summary>The ten theme colours as buttons: pressing one uses it at once (2.4.0).</summary>
+    private FrameworkElement ThemePicture()
+    {
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5 };
+        foreach (var hue in Palette.Hues)
+        {
+            var sample = new Theme(theme.Dark, hue.Key);
+            bool current = hue.Key == theme.Hue.Key;
+            var inside = new StackPanel();
+            inside.Children.Add(new Border { Height = 16, CornerRadius = new CornerRadius(4), Background = sample.Accent,
+                Child = current ? Glyph("\uE73E", sample.AccentInk, 11) : null });
+            inside.Children.Add(new Border { Height = 10, CornerRadius = new CornerRadius(3), Background = sample.Tint, Margin = new Thickness(0, 5, 0, 5) });
+            var name = Label(hue.Name, 11, current ? theme.Ink : theme.Muted, current ? FontWeights.SemiBold : FontWeights.Normal);
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            inside.Children.Add(name);
+            string key = hue.Key;
+            var tile = Button(inside, () =>
+            {
+                if (key == theme.Hue.Key) return;
+                ChangeSettings(s => s.ThemeColor = key == Palette.DefaultKey ? null : key); // Draws the tour again in the new colour.
+            });
+            tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            tile.Background = sample.Card;
+            tile.BorderBrush = current ? theme.Ink : theme.Line;
+            tile.BorderThickness = new Thickness(current ? 2 : 1);
+            tile.Margin = new Thickness(0, 0, 8, 8);
+            tile.Padding = new Thickness(8);
+            tile.ToolTip = hue.Name + "にする";
+            System.Windows.Automation.AutomationProperties.SetName(tile, "テーマカラー " + hue.Name + (current ? "（選択中）" : ""));
+            grid.Children.Add(tile);
+        }
+        var picture = new StackPanel();
+        picture.Children.Add(grid);
+        var note = Label("いまの色：" + theme.Hue.Name + "　色を押すと切り替わります。", 12, theme.Muted);
+        note.Margin = new Thickness(2, 2, 0, 0);
+        picture.Children.Add(note);
+        return picture;
+    }
+
+    /// <summary>A repeating event and the question asked when one of its days changes.</summary>
+    private FrameworkElement RepeatPicture()
+    {
+        var today = DateTime.Today;
+        var picture = new StackPanel();
+        picture.Children.Add(SampleRows("くり返す予定の例", new[]
+        {
+            new Entry { Title = "英会話レッスン", IsEvent = true, Date = today, Time = "19:00", EndTime = "20:00", Color = "pink", Repeat = RepeatKind.Weekly },
+            new Entry { Title = "朝のランニング", IsEvent = true, Date = today, Time = "06:30", EndTime = "07:00", Color = "green", Repeat = RepeatKind.Days, RepeatDays = 0x2A }
+        }));
+        var choices = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
+        choices.Children.Add(Label("繰り返しの予定を変更する", 13, theme.Ink, FontWeights.SemiBold));
+        foreach (var choice in new[] { "この予定だけ", "これ以降の予定", "すべての予定" })
+        {
+            var line = Label("・" + choice, 12, theme.Muted);
+            line.Margin = new Thickness(0, 3, 0, 0);
+            choices.Children.Add(line);
+        }
+        picture.Children.Add(Card(choices, new Thickness(0, 10, 0, 0)));
+        return picture;
+    }
 
     /// <summary>The pages being shown. Null while the tour is not shown.</summary>
     private List<Change> tour;

@@ -38,6 +38,28 @@ internal sealed class Entry
     [DataMember] public bool IsEvent;
     [DataMember] public bool Done;
     [DataMember(EmitDefaultValue = false)] public Priority Priority;
+    // Added in 2.4.0; older versions read the file without them. Null colour is the theme colour;
+    // null icon follows the title, "none" is no icon (see Appearance.cs).
+    [DataMember(EmitDefaultValue = false)] public string Color;
+    [DataMember(EmitDefaultValue = false)] public string Icon;
+    // Also 2.4.0: an event that repeats (see Repeat.cs). Older versions show it on its first day only.
+    [DataMember(EmitDefaultValue = false)] public int Repeat;
+    [DataMember(EmitDefaultValue = false)] public int RepeatDays; // Days of the week, bit 0 Sunday, for RepeatKind.Days.
+    [DataMember(EmitDefaultValue = false)] public string RepeatEnd; // The last day, yyyy-MM-dd, or null for no end.
+    [DataMember(EmitDefaultValue = false)] public List<string> Skip; // Days left out, yyyy-MM-dd.
+    [DataMember(EmitDefaultValue = false)] public string Routine; // "wake" or "sleep": set from the times to get up and go to bed.
+    // Added in 2.4.1: on a To Do, the event it is part of (see Tasks.cs). Older versions keep it as a plain To Do.
+    [DataMember(EmitDefaultValue = false)] public Guid? EventId;
+    /// <summary>Not saved: on the copy of a repeating event shown for one day, that day.</summary>
+    public DateTime? Occurrence;
+
+    /// <summary>A copy with every field, so a change made here never drops a field added later.</summary>
+    public Entry Copy()
+    {
+        var copy = (Entry)MemberwiseClone();
+        if (Skip != null) copy.Skip = new List<string>(Skip);
+        return copy;
+    }
 }
 
 internal sealed class EntryStore
@@ -94,14 +116,19 @@ internal sealed class Theme
     // Measured in Dayledge.ico: its darkest blue for light mode; for dark mode the light blue of the sign-in pages
     // (GoogleSync.cs), so text and buttons in the accent stay readable on each background.
     public static readonly Color LogoLight = Color.FromRgb(0x1C, 0x53, 0xB9), LogoDark = Color.FromRgb(0x9D, 0xC1, 0xFB);
+    /// <summary>The theme colour (2.4.0): one of the ten of <see cref="Palette"/>, the logo blue unless another is chosen.</summary>
+    public Hue Hue;
 
-    public Theme() : this(Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-        "AppsUseLightTheme", 1), 0)) { }
+    public Theme() : this((string)null) { }
+
+    public Theme(string accent) : this(Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme", 1), 0), accent) { }
 
     /// <summary>With the app mode given, so the tests can draw both modes on any PC.</summary>
-    internal Theme(bool dark)
+    internal Theme(bool dark, string accent = null)
     {
         Dark = dark;
+        Hue = Palette.Theme(accent);
         HighContrast = SystemParameters.HighContrast;
         if (HighContrast)
         {
@@ -127,10 +154,26 @@ internal sealed class Theme
         SaturdayTint = Paint(Dark ? "#263446" : "#F0F6FF");
         SundayTint = Paint(Dark ? "#3A2C32" : "#FFF2F3");
         HighPriority = Paint(Dark ? "#FFBD78" : "#8C430D");
-        var color = Dark ? LogoDark : LogoLight;
+        var color = Dark ? Hue.Dark : Hue.Light;
         Accent = new SolidColorBrush(color);
         AccentInk = Paint(Dark ? "#17171A" : "#FFFFFF");
         Tint = new SolidColorBrush(Blend(((SolidColorBrush)Card).Color, color, Dark ? 0.20 : 0.09));
+    }
+
+    /// <summary>The strong colour of an event or To Do (2.4.0): its own colour, or the theme colour.</summary>
+    public Brush EntryInk(string key)
+    {
+        var hue = Palette.Find(key);
+        if (hue == null || HighContrast) return Accent;
+        return new SolidColorBrush(Dark ? hue.Dark : hue.Light);
+    }
+
+    /// <summary>The pale colour behind an event or To Do, a little stronger than the theme's tint so colours tell apart.</summary>
+    public Brush EntryTint(string key)
+    {
+        var hue = Palette.Find(key);
+        if (hue == null || HighContrast) return Tint;
+        return new SolidColorBrush(Blend(((SolidColorBrush)Card).Color, Dark ? hue.Dark : hue.Light, Dark ? 0.24 : 0.13));
     }
 
     public static Brush Paint(string hex)
@@ -182,7 +225,7 @@ internal sealed class TaskbarColors
         bool dark = colors.Dark;
         colors.Ink = Theme.Paint(dark ? "#FFFFFF" : "#1B1B1B");
         colors.Muted = Theme.Paint(dark ? "#C8C8C8" : "#5D5D5D");
-        colors.Accent = new SolidColorBrush(dark ? Theme.LogoDark : Theme.LogoLight);
+        colors.Accent = new SolidColorBrush(dark ? theme.Hue.Dark : theme.Hue.Light);
         colors.Hover = new SolidColorBrush(dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x12, 0, 0, 0));
         colors.Pressed = new SolidColorBrush(dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0B, 0, 0, 0));
         colors.Frame = colors.Rest = Brushes.Transparent;
@@ -256,6 +299,7 @@ internal sealed partial class Dayledge : Window
             entries = new List<Entry>();
             loadError = error.Message;
         }
+        MoveRoutineEvents(); // 2.4.1: wake and sleep events of 2.4.0 become marks of their own.
         Title = "Dayledge";
         using (var icon = typeof(Dayledge).Assembly.GetManifestResourceStream("Dayledge.ico"))
         {
@@ -348,18 +392,18 @@ internal sealed partial class Dayledge : Window
                     if (mini != null) { DrawMini(); PositionMini(); }
                 };
                 timer.Tick += (sender, args) => refresh();
-                var stripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                stripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(StripSeconds) };
                 stripTimer.Tick += (sender, args) =>
                 {
                     if (mini == null) return;
                     var button = mini.Content as Button;
                     if (button == null || button.IsMouseOver || miniPopup.IsOpen) return;
                     PositionMini();
-                    var lines = StripLines(DateTime.Today).ToList();
+                    var lines = StripItems(DateTime.Today);
                     if (lines.Count > 1 && !settings.StripSideBySide)
                     {
                         miniIndex = (miniIndex + 1) % lines.Count;
-                        miniSummary.Text = lines[miniIndex];
+                        FillStripText(miniSummary, new[] { lines[miniIndex] }, TaskbarColors.Current(theme));
                     }
                 };
                 StateChanged += (sender, args) =>
@@ -518,15 +562,25 @@ internal sealed partial class Dayledge : Window
     }
     private int miniIndex;
     private Popup miniPopup;
-    private TextBlock miniSummary;
+    private TextBlock miniSummary, miniClock;
+    private System.Windows.Threading.DispatcherTimer stripTimer;
+
+    /// <summary>Seconds between the lines shown one at a time (2.4.0: chosen in the settings).</summary>
+    private int StripSeconds { get { return AppSettings.StripIntervals[settings.StripInterval]; } }
 
     private IEnumerable<string> MiniLines(DateTime date)
     {
-        foreach (var item in entries.Where(e => e.IsEvent && e.Date == date).OrderBy(e => e.Time))
-            yield return TimeRange(item) + "　" + item.Title;
+        return MiniItems(date).Select(item => item.Text);
+    }
+
+    /// <summary>Everything of the day, for the list that opens from the strip and the tooltip of the notification icon.</summary>
+    private IEnumerable<StripLine> MiniItems(DateTime date)
+    {
+        foreach (var item in EventsOn(date).OrderBy(e => e.Time))
+            yield return new StripLine { Text = TimeRange(item) + "　" + item.Title, Entry = item };
         foreach (var item in entries.Where(e => !e.IsEvent && !e.Done && e.Date <= date)
             .OrderByDescending(e => e.Priority).ThenBy(e => e.Date).ThenBy(e => e.Title))
-            yield return "To Do　" + (item.Date < date ? "期限切れ・" : "") + PriorityName(item.Priority) + "　" + item.Title;
+            yield return new StripLine { Text = "To Do　" + (item.Date < date ? "期限切れ・" : "") + PriorityName(item.Priority) + "　" + item.Title, Entry = item };
     }
 
     /// <summary>The lines on the taskbar strip, with what the settings leave out (2.3.3). The list shows everything.</summary>
@@ -537,27 +591,79 @@ internal sealed partial class Dayledge : Window
 
     internal IEnumerable<string> StripLines(DateTime date, DateTime now)
     {
+        return StripItems(date, now).Select(item => item.Text);
+    }
+
+    /// <summary>One line of the strip, with the entry it is about for its icon and colour (2.4.0).</summary>
+    internal sealed class StripLine
+    {
+        public string Text;
+        public Entry Entry;
+    }
+
+    private List<StripLine> StripItems(DateTime date)
+    {
+        return StripItems(date, DateTime.Now);
+    }
+
+    internal List<StripLine> StripItems(DateTime date, DateTime now)
+    {
+        var lines = new List<StripLine>();
         int minute = now.Date == date ? now.Hour * 60 + now.Minute : now.Date < date ? -1 : 24 * 60;
         if (!settings.StripNoEvents)
         {
-            foreach (var item in entries.Where(e => e.IsEvent && e.Date == date).OrderBy(e => e.Time))
+            var events = new List<Tuple<Entry, int, int, bool>>(); // Entry, start, end (start without one), timed.
+            foreach (var item in EventsOn(date).OrderBy(e => e.Time))
             {
                 int start, end;
                 bool timed = TryMinutes(item.Time, out start);
                 if (!timed) start = end = -1;
                 else if (!TryMinutes(item.EndTime, out end) || end < start) end = start;
+                if (!timed && settings.StripNoAllDay) continue;
                 if (settings.StripNoPast && timed && end < minute) continue;
-                string left = "";
-                if (settings.StripCountdown && timed)
-                {
-                    if (start > minute) left = "（あと" + DurationText(start - minute) + "）";
-                    else if (end > minute) left = "（いま・残り" + DurationText(end - minute) + "）";
-                }
-                yield return (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title + left;
+                events.Add(Tuple.Create(item, start, end, timed));
             }
-            if (settings.StripTomorrow)
-                foreach (var item in entries.Where(e => e.IsEvent && e.Date == date.AddDays(1)).OrderBy(e => e.Time))
-                    yield return "明日　" + (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title;
+            // 2.4.0: what is going on now. An event without an end counts as on for its first 30 minutes, as in the schedule.
+            Func<Tuple<Entry, int, int, bool>, bool> current = e => e.Item4 && e.Item2 <= minute
+                && minute < (e.Item3 > e.Item2 ? e.Item3 : e.Item2 + ShortEvent);
+            if (settings.StripRange != AppSettings.RangeAll)
+            {
+                var upcoming = events.Where(e => e.Item4 && e.Item2 > minute).ToList();
+                int next = upcoming.Count == 0 ? -1 : upcoming.Min(e => e.Item2);
+                events = events.Where(e => !e.Item4 || current(e)
+                    || (settings.StripRange == AppSettings.RangeNowAndNext && e.Item4 && e.Item2 == next)).ToList();
+            }
+            // 2.4.0: two or more events at the same time.
+            var nowEvents = events.Where(current).ToList();
+            List<StripLine> combined = null;
+            if (nowEvents.Count > 1 && settings.StripOverlap != AppSettings.OverlapAll)
+            {
+                Tuple<Entry, int, int, bool> keep = null;
+                if (settings.StripOverlap == AppSettings.OverlapLatest)
+                    keep = nowEvents.OrderByDescending(e => e.Item2).ThenBy(e => e.Item3).First();
+                else if (settings.StripOverlap == AppSettings.OverlapEarliest)
+                    keep = nowEvents.OrderBy(e => e.Item2).ThenBy(e => e.Item3).First();
+                int at = events.IndexOf(nowEvents[0]);
+                events = events.Where(e => !nowEvents.Contains(e) || e == keep).ToList();
+                if (keep == null)
+                {
+                    // One line for all of them, where the first of them was.
+                    combined = new List<StripLine> { new StripLine {
+                        Text = string.Join("　＋　", nowEvents.Select(e => StripEventText(e.Item1, e.Item2, e.Item3, true, minute))), Entry = nowEvents[0].Item1 } };
+                    events.Insert(Math.Min(at, events.Count), null);
+                }
+            }
+            foreach (var e in events)
+            {
+                if (e == null) { lines.AddRange(combined); continue; }
+                lines.Add(new StripLine { Text = StripEventText(e.Item1, e.Item2, e.Item3, e.Item4, minute), Entry = e.Item1 });
+            }
+            if (settings.StripTomorrow && settings.StripRange == AppSettings.RangeAll)
+                foreach (var item in EventsOn(date.AddDays(1)).OrderBy(e => e.Time))
+                {
+                    if (string.IsNullOrEmpty(item.Time) && settings.StripNoAllDay) continue;
+                    lines.Add(new StripLine { Text = "明日　" + (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title + StripNote(item), Entry = item });
+                }
         }
         if (!settings.StripNoTodos)
             foreach (var item in entries.Where(e => !e.IsEvent && !e.Done && e.Date <= date)
@@ -566,14 +672,34 @@ internal sealed partial class Dayledge : Window
                 var marks = new List<string>();
                 if (item.Date < date) marks.Add("期限切れ");
                 if (!settings.StripNoPriority) marks.Add(PriorityName(item.Priority));
-                yield return "To Do　" + (marks.Count == 0 ? "" : string.Join("・", marks) + "　") + item.Title;
+                lines.Add(new StripLine { Text = "To Do　" + (marks.Count == 0 ? "" : string.Join("・", marks) + "　") + item.Title + StripNote(item), Entry = item });
             }
+        return lines;
+    }
+
+    private string StripEventText(Entry item, int start, int end, bool timed, int minute)
+    {
+        string left = "";
+        if (settings.StripCountdown && timed)
+        {
+            if (start > minute) left = "（あと" + DurationText(start - minute) + "）";
+            else if (end > minute) left = "（いま・残り" + DurationText(end - minute) + "）";
+        }
+        return (settings.StripNoTimes ? "" : TimeRange(item) + "　") + item.Title + left + StripNote(item);
+    }
+
+    /// <summary>The first line of the notes, when chosen (2.4.0).</summary>
+    private string StripNote(Entry item)
+    {
+        if (!settings.StripNotes || string.IsNullOrWhiteSpace(item.Notes)) return "";
+        string first = item.Notes.Trim().Split('\n')[0].Trim();
+        return "・" + (first.Length > 30 ? first.Substring(0, 29) + "…" : first);
     }
 
     /// <summary>How many events and open To Dos there are today, for the strip.</summary>
     private string StripCountText(DateTime date)
     {
-        int events = entries.Count(e => e.IsEvent && e.Date == date);
+        int events = EventsOn(date).Count();
         int todos = entries.Count(e => !e.IsEvent && !e.Done && e.Date <= date);
         var parts = new List<string>();
         if (!settings.StripNoEvents) parts.Add("予定 " + events);
@@ -583,10 +709,61 @@ internal sealed partial class Dayledge : Window
 
     private string StripEmptyText
     {
-        get { return settings.StripNoEvents ? "To Do なし" : settings.StripNoTodos ? "予定なし" : "予定・To Do なし"; }
+        get
+        {
+            string events = settings.StripRange == AppSettings.RangeNow ? "いまの予定" : settings.StripRange == AppSettings.RangeNowAndNext ? "これからの予定" : "予定";
+            return settings.StripNoEvents ? "To Do なし" : settings.StripNoTodos ? events + "なし" : events + "・To Do なし";
+        }
     }
 
     private const string StripSeparator = "　／　";
+
+    /// <summary>The size of the strip's text (2.4.0: smaller, standard or larger).</summary>
+    private double StripFontSize { get { return AppSettings.StripFontSizes[settings.StripFontSize]; } }
+
+    private TextBlock StripText(IList<StripLine> lines, TaskbarColors bar)
+    {
+        var text = Label("", StripFontSize, bar.Ink, settings.StripBold ? FontWeights.SemiBold : FontWeights.Normal);
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        FillStripText(text, lines, bar);
+        return text;
+    }
+
+    /// <summary>
+    /// Puts the lines into the strip's one text, so a long text is cut with "…" as a whole.
+    /// With the choice on, each line starts with the colour mark and the icon of its event or To Do (2.4.0).
+    /// </summary>
+    private void FillStripText(TextBlock block, IList<StripLine> lines, TaskbarColors bar)
+    {
+        block.Inlines.Clear();
+        var parts = new List<string>();
+        for (int index = 0; index < lines.Count; index++)
+        {
+            var line = lines[index];
+            if (index > 0) block.Inlines.Add(new System.Windows.Documents.Run(StripSeparator) { Foreground = bar.Muted });
+            if (line.Entry != null && settings.StripColorMark)
+            {
+                var hue = Palette.Find(line.Entry.Color) ?? theme.Hue;
+                block.Inlines.Add(new System.Windows.Documents.Run("● ")
+                {
+                    Foreground = theme.HighContrast ? bar.Accent : new SolidColorBrush(bar.Dark ? hue.Dark : hue.Light)
+                });
+            }
+            string glyph = line.Entry == null || !settings.StripIcon ? null : EntryGlyph(line.Entry);
+            if (glyph != null)
+            {
+                block.Inlines.Add(new System.Windows.Documents.Run(glyph)
+                {
+                    FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = StripFontSize - 1, FontWeight = FontWeights.Normal,
+                    BaselineAlignment = BaselineAlignment.Center
+                });
+                block.Inlines.Add(new System.Windows.Documents.Run(" "));
+            }
+            block.Inlines.Add(new System.Windows.Documents.Run(line.Text));
+            parts.Add(line.Text);
+        }
+        System.Windows.Automation.AutomationProperties.SetName(block, string.Join(StripSeparator, parts));
+    }
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
@@ -609,6 +786,7 @@ internal sealed partial class Dayledge : Window
             if (miniPopup != null) miniPopup.IsOpen = false;
             miniPopup = null;
             miniSummary = null;
+            miniClock = null;
             mini = null;
         };
         mini.PreviewKeyDown += (sender, args) => { if (args.Key == Key.Escape) CloseMiniOrList(); };
@@ -619,6 +797,9 @@ internal sealed partial class Dayledge : Window
         visibilityTimer.Tick += (sender, args) =>
         {
             if (mini != null && KeepMiniVisible() && !miniPopup.IsOpen) PositionMini();
+            // The clock on the strip (2.4.0) turns with the minute, not with the one-minute refresh, which can be late.
+            string clock = DateTime.Now.ToString("H:mm", CultureInfo.InvariantCulture);
+            if (miniClock != null && miniClock.Text != clock) miniClock.Text = clock;
         };
         // When another window or the taskbar comes to the front, put the strip back on top at once
         // instead of waiting for the timer, so it does not vanish for a moment (2.2.3).
@@ -771,14 +952,22 @@ internal sealed partial class Dayledge : Window
 
     private void DrawMini()
     {
-        var lines = StripLines(DateTime.Today).ToList();
+        var lines = StripItems(DateTime.Today);
         if (miniPopup != null) miniPopup.IsOpen = false;
         miniIndex = lines.Count == 0 ? 0 : miniIndex % lines.Count;
         var bar = TaskbarColors.Current(theme);
-        string shown = lines.Count == 0 ? StripEmptyText : settings.StripSideBySide ? string.Join(StripSeparator, lines) : lines[miniIndex];
-        miniSummary = Label(shown, 13, bar.Ink);
-        miniSummary.TextTrimming = TextTrimming.CharacterEllipsis;
+        var shown = lines.Count == 0 ? new[] { new StripLine { Text = StripEmptyText } }
+            : settings.StripSideBySide ? lines.ToArray() : new[] { lines[miniIndex] };
+        miniSummary = StripText(shown, bar);
         var strip = new DockPanel();
+        miniClock = null;
+        if (settings.StripClock)
+        {
+            // 2.4.0: the time now, at the very left.
+            miniClock = Label(DateTime.Now.ToString("H:mm", CultureInfo.InvariantCulture), StripFontSize, bar.Ink, FontWeights.SemiBold);
+            miniClock.Margin = new Thickness(0, 0, 8, 0);
+            strip.Children.Add(miniClock);
+        }
         if (!settings.StripNoMark)
         {
             var mark = BrandMark(22, 12);
@@ -812,10 +1001,10 @@ internal sealed partial class Dayledge : Window
         strip.SetValue(System.Windows.Documents.TextElement.FontFamilyProperty, FontFamily);
         strip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double rest = strip.DesiredSize.Width;
-        var texts = lines.Count == 0 || settings.StripSideBySide ? new[] { shown } : lines.ToArray();
+        var texts = lines.Count == 0 || settings.StripSideBySide ? new[] { shown } : lines.Select(line => new[] { line }).ToArray();
         double longest = texts.Max(text =>
         {
-            var probe = Label(text, 13, bar.Ink);
+            var probe = StripText(text, bar);
             probe.FontFamily = FontFamily;
             probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             return probe.DesiredSize.Width;
@@ -890,13 +1079,16 @@ internal sealed partial class Dayledge : Window
         body.Children.Add(heading);
 
         var rows = new StackPanel();
-        foreach (string line in MiniLines(DateTime.Today).DefaultIfEmpty("今日の予定・To Do はありません。"))
+        var agenda = MiniItems(DateTime.Today).ToList();
+        if (agenda.Count == 0) agenda.Add(new StripLine { Text = "今日の予定・To Do はありません。" });
+        foreach (var line in agenda)
         {
-            var row = new DockPanel { Margin = new Thickness(2, 6, 2, 6) };
-            var icon = Glyph(line.StartsWith("To Do　", StringComparison.Ordinal) ? "\uE73A" : "\uE787", theme.Accent, 14);
-            icon.Margin = new Thickness(2, 0, 9, 0);
+            var row = new DockPanel { Margin = new Thickness(2, 5, 2, 5) };
+            // 2.4.0: each row with the icon and colour of its event or To Do.
+            FrameworkElement icon = line.Entry == null ? (FrameworkElement)Glyph("\uE787", theme.Accent, 14) : IconBadge(line.Entry, 24, 12);
+            icon.Margin = new Thickness(0, 0, 9, 0);
             row.Children.Add(icon);
-            var text = Label(line, 13, theme.Ink);
+            var text = Label(line.Text, 13, theme.Ink);
             text.TextWrapping = TextWrapping.Wrap;
             row.Children.Add(text);
             rows.Children.Add(row);
@@ -954,7 +1146,7 @@ internal sealed partial class Dayledge : Window
 
     private void RefreshTheme()
     {
-        theme = new Theme();
+        theme = new Theme(settings.ThemeColor);
         scrollbarStyle = ScrollbarStyle();
         Background = theme.Canvas;
         Foreground = theme.Ink;
@@ -1063,7 +1255,7 @@ internal sealed partial class Dayledge : Window
         Header("今日", today.ToString("yyyy年M月d日（dddd）", Ja), "タスクを追加", () => Edit(null, false, today));
         var summary = new UniformGrid { Columns = 3, Margin = new Thickness(-4, 0, -4, 22) };
         AddMetric(summary, "未完了の To Do", entries.Count(e => !e.IsEvent && !e.Done), "\uE73A", () => OpenTasks(1));
-        AddMetric(summary, "今日の予定", entries.Count(e => e.IsEvent && IsDay(e, today)), "\uE787", () => ShowDay(today));
+        AddMetric(summary, "今日の予定", EventsOn(today).Count(), "\uE787", () => ShowDay(today));
         AddMetric(summary, "期限切れ", entries.Count(e => !e.IsEvent && !e.Done && e.Date < today), "\uE7BA", () => OpenTasks(3));
         content.Children.Add(summary);
         AddTodaySchedule(today);
@@ -1078,7 +1270,7 @@ internal sealed partial class Dayledge : Window
                 .OrderBy(e => e.Date ?? DateTime.MaxValue).ThenByDescending(e => e.Priority).ThenBy(e => e.Title);
             AddSection(content, "全体の To Do", open, "未完了の To Do はありません。");
         }
-        var events = entries.Where(e => e.IsEvent && IsDay(e, today)).OrderBy(e => e.Time);
+        var events = EventsOn(today).OrderBy(e => e.Time);
         AddSection(content, "今日の予定", events, "今日の予定はありません。", Button("＋  予定を追加", () => Edit(null, true, today)));
     }
 
@@ -1170,7 +1362,7 @@ internal sealed partial class Dayledge : Window
 
     private void DrawCalendar()
     {
-        Header("カレンダー", "予定と To Do の期限を確認", "予定を追加", () => Edit(null, true, selectedDay));
+        Header("カレンダー", "予定と To Do の期限を確認。日付を右クリックすると、その日の予定を表示します", "予定を追加", () => Edit(null, true, selectedDay));
         var card = new StackPanel { Margin = new Thickness(13) };
         content.Children.Add(Card(card, new Thickness(0, 0, 0, 19)));
         var toolbar = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
@@ -1189,8 +1381,6 @@ internal sealed partial class Dayledge : Window
 
         card.Children.Add(WeekdayHeaders());
         var days = new UniformGrid { Columns = 7 };
-        var dated = entries.Where(e => e.Date.HasValue && (e.IsEvent || !e.Done))
-            .GroupBy(e => e.Date.Value.Date).ToDictionary(group => group.Key, group => group.ToList());
         foreach (DateTime? date in CalendarDays(month))
         {
             if (!date.HasValue)
@@ -1198,12 +1388,13 @@ internal sealed partial class Dayledge : Window
                 days.Children.Add(new Border());
                 continue;
             }
-            List<Entry> items;
-            dated.TryGetValue(date.Value, out items);
+            // 2.4.0: a repeating event shows on every day it reaches.
+            var items = DayItems(date.Value).Where(e => e.IsEvent || !e.Done).ToList();
+            if (items.Count == 0) items = null;
             days.Children.Add(DayCell(date.Value, items));
         }
         card.Children.Add(days);
-        var agenda = entries.Where(e => IsDay(e, selectedDay))
+        var agenda = DayItems(selectedDay)
             .OrderBy(e => !e.IsEvent).ThenBy(e => e.Done).ThenByDescending(e => e.Priority).ThenBy(e => e.Time);
         var add = Button("＋  To Do", () => Edit(null, false, selectedDay));
         DateTime shown = selectedDay;
@@ -1251,6 +1442,10 @@ internal sealed partial class Dayledge : Window
         return button;
     }
 
+    // 2.4.0: days are taller (58 before), so three events fit in each.
+    private const double CalendarDayHeight = 104;
+    private const int CalendarPreviews = 3;
+
     private Button DayCell(DateTime date, List<Entry> items)
     {
         var column = new StackPanel();
@@ -1261,24 +1456,53 @@ internal sealed partial class Dayledge : Window
             today ? FontWeights.Bold : FontWeights.Normal));
         if (items != null)
         {
-            var first = items.OrderBy(e => !e.IsEvent).ThenBy(e => string.IsNullOrEmpty(e.Time) ? "" : e.Time).First();
-            var preview = Label((first.IsEvent && !string.IsNullOrEmpty(first.Time) ? first.Time + " " : "") + first.Title, 11, theme.Accent);
-            preview.TextTrimming = TextTrimming.CharacterEllipsis;
-            preview.Margin = new Thickness(0, 3, 0, 0);
-            column.Children.Add(preview);
-            if (items.Count > 1) column.Children.Add(Label("＋" + (items.Count - 1), 10, theme.Muted));
+            // 2.4.0: taller days show up to three, each in its own colour and with its icon.
+            var sorted = items.OrderBy(e => !e.IsEvent).ThenBy(e => string.IsNullOrEmpty(e.Time) ? "" : e.Time).ToList();
+            foreach (var item in sorted.Take(CalendarPreviews))
+            {
+                var chip = new DockPanel { Margin = new Thickness(-3, 2, 0, 0) };
+                var back = new Border { CornerRadius = new CornerRadius(4), Background = theme.EntryTint(item.Color), Padding = new Thickness(3, 1, 3, 1), Child = chip };
+                string glyph = EntryGlyph(item);
+                if (glyph != null)
+                {
+                    var mark = Glyph(glyph, theme.EntryInk(item.Color), 10);
+                    mark.Margin = new Thickness(0, 0, 3, 0);
+                    chip.Children.Add(mark);
+                }
+                var preview = Label((item.IsEvent && !string.IsNullOrEmpty(item.Time) ? item.Time + " " : "") + item.Title, 11, theme.Ink);
+                preview.TextTrimming = TextTrimming.CharacterEllipsis;
+                chip.Children.Add(preview);
+                column.Children.Add(back);
+            }
+            if (items.Count > CalendarPreviews) column.Children.Add(Label("ほか " + (items.Count - CalendarPreviews) + " 件", 10, theme.Muted));
         }
         var button = Button(column, () => ShowDay(date), selected: date == selectedDay);
-        if (items != null)
-            button.ToolTip = string.Join("\n", items.OrderBy(e => !e.IsEvent).ThenBy(e => e.Time ?? "")
-                .Select(e => (e.IsEvent ? TimeRange(e) : "To Do") + "　" + e.Title));
+        button.ToolTip = (items == null ? "" : string.Join("\n", items.OrderBy(e => !e.IsEvent).ThenBy(e => e.Time ?? "")
+                .Select(e => (e.IsEvent ? TimeRange(e) : "To Do") + "　" + e.Title)) + "\n") + "ダブルクリックでスケジュールを開く・右クリックでこの日の予定を表示";
+        // 2.4.0: a double click opens the day in the schedule.
+        button.PreviewMouseLeftButtonDown += (sender, args) =>
+        {
+            if (args.ClickCount != 2) return;
+            args.Handled = true;
+            ShowSchedule(date);
+        };
+        // 2.4.0: a right click (or the menu key) shows the day's events and To Dos at once.
+        button.MouseRightButtonUp += (sender, args) => { args.Handled = true; OpenDayPeek(button, date, true); };
+        button.PreviewKeyDown += (sender, args) =>
+        {
+            if (args.Key == Key.Apps || (args.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
+            {
+                args.Handled = true;
+                OpenDayPeek(button, date, false);
+            }
+        };
         if (date != selectedDay)
         {
             button.BorderBrush = today ? theme.Accent : theme.Line;
             if (currentMonth && date.DayOfWeek == DayOfWeek.Saturday) button.Background = theme.SaturdayTint;
             if (currentMonth && date.DayOfWeek == DayOfWeek.Sunday) button.Background = theme.SundayTint;
         }
-        button.Height = 58;
+        button.Height = CalendarDayHeight;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.VerticalContentAlignment = VerticalAlignment.Top;
         button.Padding = new Thickness(7, 4, 6, 2);
@@ -1318,6 +1542,9 @@ internal sealed partial class Dayledge : Window
             if (rows.Children.Count > 0)
                 rows.Children.Add(new Border { Height = 1, Background = theme.Line, Margin = new Thickness(13, 0, 13, 0) });
             rows.Children.Add(EntryRow(entry));
+            // 2.4.1: an event shows its To Dos under it, to check off there.
+            var tasks = entry.IsEvent ? TaskRows(entry) : null;
+            if (tasks != null) rows.Children.Add(tasks);
         }
         if (rows.Children.Count == 0)
         {
@@ -1331,13 +1558,11 @@ internal sealed partial class Dayledge : Window
     private UIElement EntryRow(Entry entry)
     {
         var row = new DockPanel { Margin = new Thickness(12, 6, 8, 6), MinHeight = 46 };
-        var control = entry.IsEvent
-            ? Glyph("\uE787", theme.Accent, 17)
-            : null;
-        if (control != null)
+        if (entry.IsEvent)
         {
-            control.Width = 32;
-            row.Children.Add(control);
+            // 2.4.0: the event's icon on its own colour.
+            var badge = IconBadge(entry, 32, 16);
+            row.Children.Add(badge);
         }
         else
         {
@@ -1348,6 +1573,14 @@ internal sealed partial class Dayledge : Window
             toggle.ToolTip = entry.Done ? "未完了に戻す" : "完了にする";
             System.Windows.Automation.AutomationProperties.SetName(toggle, toggle.ToolTip + " " + entry.Title);
             row.Children.Add(toggle);
+            // A To Do shows its icon too when it has one or a colour (2.4.0).
+            if (EntryIcons.For(entry) != null || Palette.Find(entry.Color) != null)
+            {
+                var badge = IconBadge(entry, 26, 13);
+                badge.Margin = new Thickness(4, 0, 0, 0);
+                if (entry.Done) badge.Opacity = 0.55;
+                row.Children.Add(badge);
+            }
         }
         var edit = Button(Glyph("\uE70F", theme.Muted, 15), () => Edit(entry, entry.IsEvent, entry.Date));
         edit.ToolTip = "編集";
@@ -1367,7 +1600,13 @@ internal sealed partial class Dayledge : Window
         words.Children.Add(title);
         string detail = entry.Date.HasValue ? entry.Date.Value.ToString("M月d日（ddd）", Ja) : "期限なし";
         if (entry.IsEvent) detail += "  " + TimeRange(entry);
+        if (entry.IsEvent && entry.Repeat != RepeatKind.None) detail += "  ・" + RepeatKind.Text(entry);
         if (entry.IsEvent && entry.NotInSchedule) detail += "  ・カレンダーだけ";
+        // 2.4.1: how many of an event's To Dos are done, and the event a To Do is part of.
+        string count = entry.IsEvent ? TaskCount(entry) : "";
+        if (count.Length > 0) detail += "  ・" + count;
+        var owner = entry.IsEvent ? null : EventOf(entry);
+        if (owner != null) detail += "  ・予定：" + (string.IsNullOrEmpty(owner.Time) ? "" : owner.Time + " ") + owner.Title;
         bool overdue = !entry.IsEvent && !entry.Done && entry.Date < DateTime.Today;
         if (overdue) detail += "  ・期限切れ";
         words.Children.Add(Label(detail, 12, overdue ? theme.Warning : theme.Muted));
@@ -1399,8 +1638,8 @@ internal sealed partial class Dayledge : Window
 
     private void Toggle(Entry entry)
     {
-        var updated = new Entry { Id = entry.Id, Title = entry.Title, Notes = entry.Notes, Date = entry.Date,
-            Time = entry.Time, EndTime = entry.EndTime, NotInSchedule = entry.NotInSchedule, IsEvent = entry.IsEvent, Done = !entry.Done, Priority = entry.Priority };
+        var updated = entry.Copy();
+        updated.Done = !entry.Done;
         Save(entries.Select(item => item.Id == entry.Id ? updated : item).ToList(), this);
     }
 
@@ -1436,13 +1675,10 @@ internal sealed partial class Dayledge : Window
         dialog.SourceInitialized += (sender, args) => theme.ApplyCaption(dialog);
         dialog.Content = EditorContent(dialog, existing, isEvent, date, entry =>
         {
-            var updated = new List<Entry>(entries);
-            int index = updated.FindIndex(item => item.Id == entry.Id);
-            if (index < 0) updated.Add(entry);
-            else updated[index] = entry;
-            if (Save(updated, dialog)) dialog.DialogResult = true;
+            if (CommitEdit(existing, entry, dialog)) dialog.DialogResult = true;
         }, start, end);
         dialog.ShowDialog();
+        editorTasks = null; // Only for the editor that was open.
     }
 
     private StackPanel EditorContent(Window dialog, Entry existing, bool isEvent, DateTime? date, Action<Entry> accept,
@@ -1458,7 +1694,26 @@ internal sealed partial class Dayledge : Window
         string chosenEnd = existing == null ? end ?? "" : existing.EndTime ?? "";
         Priority chosenPriority = existing == null ? Priority.Normal : existing.Priority;
         bool calendarOnly = existing != null && existing.NotInSchedule;
-        DatePickerField(body, chosenDate, !isEvent, value => chosenDate = value);
+        // 2.4.0: an icon (by the title unless chosen) and a colour of its own.
+        string chosenColor = existing == null ? null : existing.Color;
+        string chosenIcon = existing == null ? null : existing.Icon;
+        Action showIcon = IconPickerField(body, () => title.Text, chosenIcon, value => chosenIcon = value, () => chosenColor);
+        title.TextChanged += (sender, args) => showIcon();
+        AddFieldLabel(body, "色");
+        ColorChoices(body, "色", chosenColor, true, value => { chosenColor = value; showIcon(); }, new Thickness(-1, 0, 0, 5));
+        // 2.4.0: an event can repeat; its hint follows the date.
+        int chosenRepeat = existing == null ? RepeatKind.None : existing.Repeat;
+        int chosenDays = existing == null ? 0 : existing.RepeatDays;
+        Action showRepeat = null;
+        // 2.4.1: a To Do can be part of an event of its day; the events follow the date.
+        Guid? chosenEvent = existing == null || isEvent ? null : existing.EventId;
+        Action showEvents = null;
+        DatePickerField(body, chosenDate, !isEvent, value =>
+        {
+            chosenDate = value;
+            if (showRepeat != null) showRepeat();
+            if (showEvents != null) showEvents();
+        });
         if (isEvent)
         {
             // The end can be set as a time or as a length; each follows the other (2.2.2).
@@ -1501,8 +1756,15 @@ internal sealed partial class Dayledge : Window
             endPanel.Visibility = chosenTime.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             ChoiceField(body, "スケジュール", new[] { "スケジュールにも入れる", "カレンダーだけ" }, calendarOnly ? 1 : 0,
                 value => calendarOnly = value == 1);
+            showRepeat = RepeatField(body, chosenRepeat, chosenDays, () => chosenDate, (kind, days) => { chosenRepeat = kind; chosenDays = days; });
+            TaskListField(body, existing);
         }
-        else PriorityField(body, chosenPriority, value => chosenPriority = value);
+        else
+        {
+            editorTasks = null;
+            PriorityField(body, chosenPriority, value => chosenPriority = value);
+            showEvents = EventPickerField(body, () => chosenDate, chosenEvent, value => chosenEvent = value);
+        }
         var notes = Field(body, "メモ（省略可）", existing == null ? "" : existing.Notes, 2000);
         notes.AcceptsReturn = true;
         notes.TextWrapping = TextWrapping.Wrap;
@@ -1521,9 +1783,7 @@ internal sealed partial class Dayledge : Window
         {
             var remove = Button("削除", () =>
             {
-                if (MessageBox.Show(dialog, "「" + existing.Title + "」を削除しますか？", "削除の確認",
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                if (Save(entries.Where(item => item.Id != existing.Id).ToList(), dialog)) dialog.DialogResult = true;
+                if (CommitDelete(existing, dialog)) dialog.DialogResult = true;
             });
             footer.Children.Add(remove);
         }
@@ -1545,12 +1805,24 @@ internal sealed partial class Dayledge : Window
                 error.Visibility = Visibility.Visible;
                 return;
             }
+            if (isEvent && chosenRepeat == RepeatKind.Days && (chosenDays & RepeatKind.AllDays) == 0)
+            {
+                error.Text = "繰り返す曜日を選んでください。";
+                error.Visibility = Visibility.Visible;
+                return;
+            }
             accept(new Entry
             {
                 Id = existing == null ? Guid.NewGuid() : existing.Id, Title = title.Text.Trim(),
                 Date = chosenDate, Time = isEvent ? chosenTime : "", EndTime = endValue.Length > 0 ? endValue : null, NotInSchedule = isEvent && calendarOnly, Notes = notes.Text.Trim(),
                 IsEvent = isEvent, Done = existing != null && existing.Done,
-                Priority = isEvent ? Priority.Normal : chosenPriority
+                Priority = isEvent ? Priority.Normal : chosenPriority, Color = chosenColor, Icon = chosenIcon,
+                Repeat = isEvent ? chosenRepeat : RepeatKind.None,
+                RepeatDays = isEvent && chosenRepeat == RepeatKind.Days ? chosenDays & RepeatKind.AllDays : 0,
+                RepeatEnd = existing == null || !isEvent || chosenRepeat == RepeatKind.None ? null : existing.RepeatEnd,
+                Skip = existing == null || !isEvent || chosenRepeat == RepeatKind.None || existing.Skip == null ? null : new List<string>(existing.Skip),
+                Routine = existing == null ? null : existing.Routine,
+                EventId = isEvent ? null : chosenEvent
             });
         }, primary: true);
         save.IsDefault = true;
@@ -1739,7 +2011,7 @@ internal sealed partial class Dayledge : Window
 
     /// <summary>Adds a time field. The returned action shows another value without reporting it as a change.</summary>
     private Action<string> TimePickerField(Panel panel, string caption, string emptyCaption, string time, Action<string> change,
-        Func<DateTime> suggested)
+        Func<DateTime> suggested, Func<string> blank = null)
     {
         AddFieldLabel(panel, caption);
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
@@ -1764,8 +2036,10 @@ internal sealed partial class Dayledge : Window
         Button allDay = null;
         Action showValue = () =>
         {
-            bool isAllDay = time.Length == 0;
-            SetPickerValue(anchor, caption, "\uE823", isAllDay ? "時刻を選択" : time);
+            // 2.4.0: without a time, blank() can say why (such as days that differ), and then the empty choice is not marked.
+            string reason = time.Length == 0 && blank != null ? blank() : null;
+            bool isAllDay = time.Length == 0 && reason == null;
+            SetPickerValue(anchor, caption, "\uE823", reason ?? (isAllDay ? "時刻を選択" : time));
             allDay.Background = isAllDay ? theme.Tint : theme.Card;
             allDay.BorderBrush = isAllDay ? theme.Accent : theme.Line;
             System.Windows.Automation.AutomationProperties.SetName(allDay, caption + " " + emptyCaption + (isAllDay ? "（選択中）" : ""));

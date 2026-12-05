@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,7 +11,7 @@ using System.Windows.Media;
 /// </summary>
 internal sealed partial class Dayledge
 {
-    private const int GuidePages = 4;
+    private const int GuidePages = 5;
 
     /// <summary>What has been chosen so far. Null while the guide is not shown.</summary>
     private sealed class GuideState
@@ -19,6 +19,7 @@ internal sealed partial class Dayledge
         public AppSettings Draft;
         public bool Left, AutoStart, CurrentAutoStart;
         public int Step;
+        public string[] Wake, Sleep; // 2.4.0: times to wake up and go to bed, Sunday first; null for none.
     }
 
     private GuideState guide;
@@ -34,7 +35,8 @@ internal sealed partial class Dayledge
         bool autoStart;
         try { autoStart = AutoStart; }
         catch (Exception) { autoStart = false; }
-        guide = new GuideState { Draft = settings.Copy(), Left = miniOnLeft, AutoStart = autoStart, CurrentAutoStart = autoStart };
+        guide = new GuideState { Draft = settings.Copy(), Left = miniOnLeft, AutoStart = autoStart, CurrentAutoStart = autoStart,
+            Wake = Routine.Week(settings, Routine.Wake), Sleep = Routine.Week(settings, Routine.Sleep) };
         Draw();
     }
 
@@ -42,6 +44,12 @@ internal sealed partial class Dayledge
     private void EndGuide(bool apply)
     {
         var state = guide;
+        if (apply)
+        {
+            // 2.4.1: the wake and sleep times are settings of their own.
+            Routine.SetWeek(state.Draft, Routine.Wake, state.Wake);
+            Routine.SetWeek(state.Draft, Routine.Sleep, state.Sleep);
+        }
         var chosen = apply ? state.Draft : settings;
         try { if (apply || !File.Exists(AppSettings.PathIn(store.FolderPath))) chosen.Save(store.FolderPath); }
         catch (Exception error)
@@ -116,6 +124,14 @@ internal sealed partial class Dayledge
                 new[] { "自動で起動する", "起動しない" }, state.AutoStart ? 0 : 1, value => { state.AutoStart = value == 0; redraw(); });
             body.Children.Add(Card(rows, new Thickness(0)));
         }
+        else if (step == 3)
+        {
+            GuideHeading(body, "起きる・寝る時刻", "毎日何時に起きて何時に寝るかを、曜日ごとに設定できます。スケジュールに「起きる」「寝る」の印と、寝ている時間の色で表示します（予定とは別です）。"
+                + "設定しないときは「なし」のまま次へ進んでください。あとから「設定」やスケジュールで変えられます。");
+            var rows = new StackPanel { Margin = new Thickness(16, 12, 16, 10) };
+            RoutineEditor(rows, state.Wake, state.Sleep, () => { });
+            body.Children.Add(Card(rows, new Thickness(0)));
+        }
         else
         {
             GuideHeading(body, "準備ができました", "次の設定で始めます。あとから左の「設定」でいつでも変えられます。");
@@ -125,6 +141,8 @@ internal sealed partial class Dayledge
             GuideSummary(rows, "全画面表示のとき", draft.KeepOnFullscreen ? "隠さない" : "隠す");
             GuideSummary(rows, "閉じるボタン（×）", draft.QuitOnClose ? "終了する" : "通知領域に残す");
             GuideSummary(rows, "Windows の起動時", state.AutoStart ? "自動で起動する" : "起動しない");
+            GuideSummary(rows, "起きる時刻", Routine.Summary(state.Wake));
+            GuideSummary(rows, "寝る時刻", Routine.Summary(state.Sleep));
             body.Children.Add(Card(rows, new Thickness(0, 0, 0, 14)));
             var google = Label("ほかの PC と予定や To Do を共有したいときは、左の「Google 連携」から設定できます（任意）。", 13, theme.Muted);
             google.TextWrapping = TextWrapping.Wrap;

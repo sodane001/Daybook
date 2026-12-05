@@ -153,7 +153,14 @@ internal static class SyncMerge
     private static bool Same(Entry a, Entry b)
     {
         return a.Title == b.Title && (a.Notes ?? "") == (b.Notes ?? "") && a.Date == b.Date
-            && (a.Time ?? "") == (b.Time ?? "") && (a.EndTime ?? "") == (b.EndTime ?? "") && a.NotInSchedule == b.NotInSchedule && a.IsEvent == b.IsEvent && a.Done == b.Done && a.Priority == b.Priority;
+            && (a.Time ?? "") == (b.Time ?? "") && (a.EndTime ?? "") == (b.EndTime ?? "") && a.NotInSchedule == b.NotInSchedule && a.IsEvent == b.IsEvent && a.Done == b.Done && a.Priority == b.Priority
+            && a.Color == b.Color && a.Icon == b.Icon && a.Repeat == b.Repeat && a.RepeatDays == b.RepeatDays
+            && (a.RepeatEnd ?? "") == (b.RepeatEnd ?? "") && SkipText(a) == SkipText(b) && (a.Routine ?? "") == (b.Routine ?? "") && a.EventId == b.EventId;
+    }
+
+    private static string SkipText(Entry entry)
+    {
+        return entry.Skip == null ? "" : string.Join(",", entry.Skip.OrderBy(key => key, StringComparer.Ordinal));
     }
 
     /// <summary>The fields every version has.</summary>
@@ -163,10 +170,13 @@ internal static class SyncMerge
             && (a.Time ?? "") == (b.Time ?? "") && a.IsEvent == b.IsEvent && a.Done == b.Done && a.Priority == b.Priority;
     }
 
-    /// <summary>How many fields added since 2.1.0 are set: the end time (2.1.0) and calendar only (2.2.0).</summary>
+    /// <summary>How many fields added since 2.1.0 are set: the end time (2.1.0), calendar only (2.2.0), colour, icon and repetition (2.4.0).</summary>
     private static int Newer(Entry entry)
     {
-        return (string.IsNullOrEmpty(entry.EndTime) ? 0 : 1) + (entry.NotInSchedule ? 1 : 0);
+        return (string.IsNullOrEmpty(entry.EndTime) ? 0 : 1) + (entry.NotInSchedule ? 1 : 0)
+            + (entry.Color == null ? 0 : 1) + (entry.Icon == null ? 0 : 1)
+            + (entry.Repeat == 0 ? 0 : 1) + (entry.RepeatDays == 0 ? 0 : 1) + (entry.RepeatEnd == null ? 0 : 1)
+            + (entry.Skip == null || entry.Skip.Count == 0 ? 0 : 1) + (entry.Routine == null ? 0 : 1) + (entry.EventId == null ? 0 : 1);
     }
 
     /// <summary>Returns the known records updated with whatever changed locally since the last sync.</summary>

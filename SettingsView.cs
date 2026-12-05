@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
@@ -35,6 +35,33 @@ internal sealed class AppSettings
     [DataMember] public bool StripTomorrow;
     [DataMember] public bool StripNoPast;
 
+    // Added in 2.4.0, again 0, false or null by default, so a file from 2.3.3 looks as before.
+    public const int RangeAll = 0, RangeNowAndNext = 1, RangeNow = 2;
+    public const int OverlapAll = 0, OverlapLatest = 1, OverlapEarliest = 2, OverlapCombine = 3;
+    public static readonly int[] StripIntervals = { 5, 3, 10, 20 }; // Seconds; the first is the 5 seconds of before.
+    public static readonly double[] StripFontSizes = { 13, 12, 15 }; // Standard, smaller, larger.
+    /// <summary>The theme colour, a key of <see cref="Palette"/>; null is the logo blue.</summary>
+    [DataMember] public string ThemeColor;
+    /// <summary>Which events the strip shows: all of today, the one going on now and the next, or only the one now.</summary>
+    [DataMember] public int StripRange;
+    /// <summary>When two or more events go on at once: all, the one started last, the one started first, or one line.</summary>
+    [DataMember] public int StripOverlap;
+    [DataMember] public int StripInterval;
+    [DataMember] public int StripFontSize;
+    [DataMember] public bool StripBold;
+    [DataMember] public bool StripNoAllDay;
+    [DataMember] public bool StripNotes;
+    [DataMember] public bool StripIcon;
+    [DataMember] public bool StripColorMark;
+    [DataMember] public bool StripClock;
+
+    // 2.4.1: the times to wake up and go to bed, shown in the schedule as marks of their own (not as events). See Routine.cs.
+    /// <summary>Seven times, Sunday first, "" for none; null when never set.</summary>
+    [DataMember(EmitDefaultValue = false)] public string[] WakeTimes;
+    [DataMember(EmitDefaultValue = false)] public string[] SleepTimes;
+    /// <summary>Changes for single days: "yyyy-MM-dd|wake|07:30" ("" after the last bar for none that day).</summary>
+    [DataMember(EmitDefaultValue = false)] public string[] RoutineDays;
+
     // Not used when a saved file is read, so a saved choice is kept.
     public AppSettings() { TaskbarMode = TaskbarAlways; }
 
@@ -51,6 +78,12 @@ internal sealed class AppSettings
                 {
                     if (loaded.StripWidth < 0 || loaded.StripWidth >= StripWidths.Length) loaded.StripWidth = 0;
                     if (loaded.StripNoEvents && loaded.StripNoTodos) loaded.StripNoEvents = loaded.StripNoTodos = false;
+                    if (loaded.StripRange < RangeAll || loaded.StripRange > RangeNow) loaded.StripRange = RangeAll;
+                    if (loaded.StripOverlap < OverlapAll || loaded.StripOverlap > OverlapCombine) loaded.StripOverlap = OverlapAll;
+                    if (loaded.StripInterval < 0 || loaded.StripInterval >= StripIntervals.Length) loaded.StripInterval = 0;
+                    if (loaded.StripFontSize < 0 || loaded.StripFontSize >= StripFontSizes.Length) loaded.StripFontSize = 0;
+                    if (Palette.Find(loaded.ThemeColor) == null) loaded.ThemeColor = null;
+                    Routine.Clean(loaded);
                     return loaded;
                 }
             }
@@ -75,8 +108,12 @@ internal sealed class AppSettings
 
     public AppSettings Copy()
     {
-        return (AppSettings)MemberwiseClone();
-    }
+        var copy = (AppSettings)MemberwiseClone();
+        // The arrays are changed in place by the routine editor, so each copy has its own.
+        if (WakeTimes != null) copy.WakeTimes = (string[])WakeTimes.Clone();
+        if (SleepTimes != null) copy.SleepTimes = (string[])SleepTimes.Clone();
+        if (RoutineDays != null) copy.RoutineDays = (string[])RoutineDays.Clone();
+        return copy;    }
 }
 
 internal sealed partial class Dayledge
@@ -94,8 +131,11 @@ internal sealed partial class Dayledge
             MessageBox.Show(this, "設定を保存できませんでした。\n" + error.Message, "Dayledge", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+        bool recolor = settings.ThemeColor != updated.ThemeColor;
         settings = updated;
+        if (stripTimer != null) stripTimer.Interval = TimeSpan.FromSeconds(StripSeconds);
         ApplyTaskbarMode();
+        if (recolor) { RefreshTheme(); return; } // Draws the window and the strip again in the new colour.
         if (mini != null) { DrawMini(); PositionMini(); }
         Draw();
     }
@@ -123,6 +163,31 @@ internal sealed partial class Dayledge
         heading.Children.Add(sub);
         content.Children.Add(heading);
 
+        // 2.4.0: the colour of the whole app.
+        var looks = SettingsGroup("見た目");
+        var colorRow = new StackPanel { Margin = new Thickness(16, 12, 16, 10) };
+        colorRow.Children.Add(Label("テーマカラー", 14, theme.Ink, FontWeights.SemiBold));
+        var colorText = Label("ボタン、選んでいる項目、予定の色などに使う色です。色をつけていない予定もこの色になります。いまの色：" + theme.Hue.Name, 12, theme.Muted);
+        colorText.TextWrapping = TextWrapping.Wrap;
+        colorText.Margin = new Thickness(0, 2, 0, 9);
+        colorRow.Children.Add(colorText);
+        ColorChoices(colorRow, "テーマカラー", theme.Hue.Key, false,
+            value => ChangeSettings(s => s.ThemeColor = value == Palette.DefaultKey ? null : value), new Thickness(-1, 0, 0, 0));
+        looks.Children.Add(colorRow);
+
+        // Wake and sleep times for each day of the week (2.4.0); since 2.4.1 settings of their own, shown in the schedule as marks.
+        var routine = SettingsGroup("起きる・寝る時刻");
+        var routineRow = new StackPanel { Margin = new Thickness(16, 12, 16, 10) };
+        var routineText = Label("毎日何時に起きて何時に寝るかを、曜日ごとに設定します。スケジュールに「起きる」「寝る」の印と、寝ている時間の色で表示します（予定とは別です）。"
+            + "スケジュールの印を押すと、1 日だけ変えることもできます。", 12, theme.Muted);
+        routineText.TextWrapping = TextWrapping.Wrap;
+        routineText.Margin = new Thickness(0, 0, 0, 10);
+        routineRow.Children.Add(routineText);
+        var wake = Routine.Week(settings, Routine.Wake);
+        var sleep = Routine.Week(settings, Routine.Sleep);
+        RoutineEditor(routineRow, wake, sleep, () => ChangeSettings(s => { Routine.SetWeek(s, Routine.Wake, wake); Routine.SetWeek(s, Routine.Sleep, sleep); }));
+        routine.Children.Add(routineRow);
+
         var strip = SettingsGroup("タスクバーの表示");
         SettingRow(strip, "表示するとき", "今日の予定と To Do を、タスクバーの上に小さく表示します。",
             new[] { "最小化したとき", "常に表示", "表示しない" }, settings.TaskbarMode,
@@ -139,20 +204,35 @@ internal sealed partial class Dayledge
             + "空きが少ないときは、表示する位置を反対側にすると広く使えることがあります。",
             new[] { "標準", "広め", "とても広く", "空いている幅いっぱい" }, widthChoice,
             value => ChangeSettings(s => s.StripWidth = value == 3 ? 0 : value + 1));
-        ToggleRow(strip, "表示する内容", "選んだものをタスクバーに表示します。クリックで開く今日の一覧には、すべて表示されます。",
-            new[] { "ロゴ", "「今日」", "日付", "件数" },
-            new[] { !settings.StripNoMark, !settings.StripNoToday, settings.StripDate, settings.StripCount },
+        ToggleRow(strip, "表示する内容", "選んだものをタスクバーに表示します。クリックで開く今日の一覧には、すべて表示されます。"
+            + "「色の印」は、それぞれの予定や To Do の色です。",
+            new[] { "ロゴ", "「今日」", "日付", "件数", "時計", "色の印" },
+            new[] { !settings.StripNoMark, !settings.StripNoToday, settings.StripDate, settings.StripCount, settings.StripClock,
+                settings.StripColorMark },
             index => ChangeSettings(s =>
             {
                 if (index == 0) s.StripNoMark = !s.StripNoMark;
                 else if (index == 1) s.StripNoToday = !s.StripNoToday;
                 else if (index == 2) s.StripDate = !s.StripDate;
-                else s.StripCount = !s.StripCount;
+                else if (index == 3) s.StripCount = !s.StripCount;
+                else if (index == 4) s.StripClock = !s.StripClock;
+                else s.StripColorMark = !s.StripColorMark;
             }));
-        ToggleRow(strip, "予定と To Do", "「残り時間」は、始まるまでの時間と、いまの予定が終わるまでの時間です。予定と To Do のどちらかは表示されます。",
-            new[] { "予定", "予定の時刻", "残り時間", "終わった予定", "明日の予定", "To Do", "To Do の重要度" },
+        // 2.4.0: a row of its own, so the icons are easy to turn on and off.
+        SettingRow(strip, "予定のアイコン", "予定や To Do の名前の前に、それぞれのアイコン（勉強、ゲーム、食事など）を表示します。",
+            new[] { "表示しない", "表示する" }, settings.StripIcon ? 1 : 0,
+            value => ChangeSettings(s => s.StripIcon = value == 1));
+        SettingRow(strip, "表示する予定", "「今の予定だけ」にすると、いま行っている予定だけを表示し、そのあとの予定は表示しません。"
+            + "終日の予定は、表示するときはいつも表示します。",
+            new[] { "今日の予定すべて", "今の予定と次の予定", "今の予定だけ" }, settings.StripRange,
+            value => ChangeSettings(s => s.StripRange = value));
+        SettingRow(strip, "同時に複数の予定があるとき", "時間が重なっている予定が、いま 2 つ以上あるときの表示です。",
+            new[] { "すべて表示", "あとから始まった予定だけ", "先に始まった予定だけ", "1 行にまとめる" }, settings.StripOverlap,
+            value => ChangeSettings(s => s.StripOverlap = value));
+        ToggleRow(strip, "予定と To Do", "「残り時間」は、始まるまでの時間と、いまの予定が終わるまでの時間です。「メモ」はメモの 1 行目です。予定と To Do のどちらかは表示されます。",
+            new[] { "予定", "予定の時刻", "残り時間", "終わった予定", "明日の予定", "To Do", "To Do の重要度", "終日の予定", "メモ" },
             new[] { !settings.StripNoEvents, !settings.StripNoTimes, settings.StripCountdown, !settings.StripNoPast, settings.StripTomorrow,
-                !settings.StripNoTodos, !settings.StripNoPriority },
+                !settings.StripNoTodos, !settings.StripNoPriority, !settings.StripNoAllDay, settings.StripNotes },
             index => ChangeSettings(s =>
             {
                 if (index == 0) s.StripNoEvents = !s.StripNoEvents;
@@ -161,6 +241,8 @@ internal sealed partial class Dayledge
                 else if (index == 3) s.StripNoPast = !s.StripNoPast;
                 else if (index == 4) s.StripTomorrow = !s.StripTomorrow;
                 else if (index == 5) s.StripNoTodos = !s.StripNoTodos;
+                else if (index == 7) s.StripNoAllDay = !s.StripNoAllDay;
+                else if (index == 8) s.StripNotes = !s.StripNotes;
                 else s.StripNoPriority = !s.StripNoPriority;
                 // Something is always shown: turning off the last of the two shows the other again.
                 if (s.StripNoEvents && s.StripNoTodos)
@@ -169,9 +251,18 @@ internal sealed partial class Dayledge
                     else s.StripNoEvents = false;
                 }
             }));
-        SettingRow(strip, "予定や To Do が複数あるとき", "1 件ずつ 5 秒ごとに切り替えるか、広さに入るだけ並べて表示するかを選べます。",
+        SettingRow(strip, "予定や To Do が複数あるとき", "1 件ずつ切り替える（間隔は下の「切り替える間隔」で選べます）か、広さに入るだけ並べて表示するかを選べます。時間が重なった予定の扱いは「同時に複数の予定があるとき」で選べます。",
             new[] { "1 件ずつ切り替える", "入るだけ並べる" }, settings.StripSideBySide ? 1 : 0,
             value => ChangeSettings(s => s.StripSideBySide = value == 1));
+        SettingRow(strip, "切り替える間隔", "1 件ずつ切り替えるときに、次の予定や To Do に変わるまでの時間です。",
+            new[] { "3 秒", "5 秒", "10 秒", "20 秒" }, settings.StripInterval == 1 ? 0 : settings.StripInterval == 0 ? 1 : settings.StripInterval,
+            value => ChangeSettings(s => s.StripInterval = value == 0 ? 1 : value == 1 ? 0 : value));
+        SettingRow(strip, "文字の大きさ", "タスクバーに表示する予定や To Do の文字の大きさです。",
+            new[] { "小さめ", "標準", "大きめ" }, settings.StripFontSize == 1 ? 0 : settings.StripFontSize == 0 ? 1 : 2,
+            value => ChangeSettings(s => s.StripFontSize = value == 0 ? 1 : value == 1 ? 0 : 2));
+        SettingRow(strip, "文字の太さ", "太字にすると、タスクバーの上で読みやすくなります。",
+            new[] { "標準", "太字" }, settings.StripBold ? 1 : 0,
+            value => ChangeSettings(s => s.StripBold = value == 1));
 
         var app = SettingsGroup("起動と終了");
         SettingRow(app, "閉じるボタン（×）", "通知領域に残すと、画面を閉じている間も Google 連携の同期とタスクバーの表示が続きます。",
